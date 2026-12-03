@@ -279,6 +279,21 @@ def delete_workspace(request, workspace_id: int):
 # ==================== TUD TOPIC FILTERING & GENERATION ==================== #
 
 
+def _get_best_session_transcript_text(session: Session) -> str:
+    """Return the most complete transcript text (preferring refined/edited Master Transcript when richer)."""
+    segs = list(session.transcript_segments.all())
+    segs_txt = (
+        "\n".join(f"[{seg.timestamp_formatted}] {seg.speaker}: {seg.text}" for seg in segs)
+        if segs
+        else ""
+    )
+    td = session.documents.filter(doc_type="TRANSCRIPT").first()
+    td_txt = td.content if td and td.content else ""
+    if td_txt.strip() and (len(segs) < 3 or len(td_txt.strip()) >= len(segs_txt.strip())):
+        return td_txt
+    return segs_txt or td_txt
+
+
 def _collect_sessions_payload(workspace: Workspace, session_ids=None):
     qs = workspace.sessions.prefetch_related("transcript_segments", "documents").order_by("id")
     if session_ids:
@@ -286,14 +301,19 @@ def _collect_sessions_payload(workspace: Workspace, session_ids=None):
 
     payload = []
     for s in qs:
-        segs = list(s.transcript_segments.all())
-        if segs:
-            txt = "\n".join(f"[{seg.timestamp_formatted}] {seg.speaker}: {seg.text}" for seg in segs)
-        else:
-            td = s.documents.filter(doc_type="TRANSCRIPT").first()
-            txt = td.content if td else ""
+        txt = _get_best_session_transcript_text(s)
+        if not txt.strip():
+            sd = s.documents.filter(doc_type="SOP").first()
+            txt = sd.content if sd and sd.content else ""
         if txt.strip():
-            payload.append({"id": s.id, "name": s.name, "transcript": txt})
+            payload.append(
+                {
+                    "id": s.id,
+                    "name": s.name,
+                    "transcript": txt,
+                    "transcript_content": txt,
+                }
+            )
     return payload
 
 
@@ -347,11 +367,7 @@ def generate_workspace_tud(request, workspace_id: int):
     sessions_data = []
     for s in qs:
         segs = list(s.transcript_segments.all())
-        if segs:
-            txt = "\n".join(f"[{seg.timestamp_formatted}] {seg.speaker}: {seg.text}" for seg in segs)
-        else:
-            td = s.documents.filter(doc_type="TRANSCRIPT").first()
-            txt = td.content if td else ""
+        txt = _get_best_session_transcript_text(s)
         sop_doc = s.documents.filter(doc_type="SOP").first() if include_sops else None
 
         s_imgs = []
@@ -365,7 +381,11 @@ def generate_workspace_tud(request, workspace_id: int):
                     }
                 )
         if not s_imgs:
-            for fm in s.media_assets.filter(asset_kind="frame")[:6]:
+            all_frames = list(s.media_assets.filter(asset_kind="frame"))
+            if len(all_frames) > 16:
+                step = len(all_frames) / 16.0
+                all_frames = [all_frames[int(i * step)] for i in range(16)]
+            for fm in all_frames:
                 s_imgs.append(
                     {
                         "image_path": f"/media/db/{fm.id}/",

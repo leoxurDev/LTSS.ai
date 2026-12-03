@@ -118,6 +118,22 @@ class LTSSDjangoPlatformTests(TestCase):
         )
         self.assertIn('subgraph SG_1["Main Pipeline"]', sop_doc.content)
 
+        # Verify real /workspaces/<id>/topics/ -> extract_relevant_topics_from_sessions wiring (no mocked key mismatch)
+        with patch(
+            "app.services.gemini_service.call_gemini_rest",
+            return_value=(
+                '[{"topic": "Settlement Queue", "description": "Kafka consumer retry loop", "relevant": true, "sessions": ["Queue Session"]}]',
+                "gemini-test",
+            ),
+        ):
+            r_topics_real = lead_client.post(
+                f"/workspaces/{ws.id}/topics/",
+                data='{"session_ids": [' + str(sess.id) + "]}",
+                content_type="application/json",
+            )
+            self.assertEqual(r_topics_real.status_code, 200)
+            self.assertEqual(r_topics_real.json()["topics"][0]["topic"], "Settlement Queue")
+
         # Topic extraction + filtered TUD generation + Copilot
         with patch(
             "core.views.extract_relevant_topics_from_sessions",

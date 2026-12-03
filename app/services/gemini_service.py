@@ -774,7 +774,8 @@ def extract_relevant_topics_from_sessions(
     per_sess_limit = max(6000, 32000 // max(len(sessions_data), 1))
     for s in sessions_data:
         name = s.get("name", "Session")
-        txt = (s.get("transcript_content") or "")[:per_sess_limit]
+        raw_txt = s.get("transcript_content") or s.get("transcript") or s.get("sop_content") or ""
+        txt = raw_txt[:per_sess_limit]
         if txt.strip():
             summaries.append(f"=== SESSION: {name} ===\n{txt}")
 
@@ -815,21 +816,36 @@ TRANSCRIPTS TO ANALYZE:
         if cleaned.startswith("```"):
             cleaned = re.sub(r'^```(?:json)?\s*', '', cleaned)
             cleaned = re.sub(r'\s*```$', '', cleaned)
-        match = re.search(r'\[[\s\S]*\]', cleaned)
-        if match:
-            parsed = json.loads(match.group(0))
-            if isinstance(parsed, list):
-                topics = []
-                for item in parsed:
-                    if isinstance(item, dict) and item.get("topic"):
-                        topics.append({
-                            "topic": str(item.get("topic")).strip(),
-                            "description": str(item.get("description", "")).strip(),
-                            "relevant": bool(item.get("relevant", True)),
-                            "sessions": item.get("sessions", []) if isinstance(item.get("sessions"), list) else []
-                        })
-                if topics:
-                    return topics
+        parsed = None
+        try:
+            direct = json.loads(cleaned)
+            if isinstance(direct, list):
+                parsed = direct
+            elif isinstance(direct, dict):
+                for key in ("topics", "items", "data", "relevant_topics"):
+                    if isinstance(direct.get(key), list):
+                        parsed = direct[key]
+                        break
+        except Exception:
+            parsed = None
+
+        if parsed is None:
+            match = re.search(r'\[[\s\S]*\]', cleaned)
+            if match:
+                parsed = json.loads(match.group(0))
+
+        if isinstance(parsed, list):
+            topics = []
+            for item in parsed:
+                if isinstance(item, dict) and item.get("topic"):
+                    topics.append({
+                        "topic": str(item.get("topic")).strip(),
+                        "description": str(item.get("description", "")).strip(),
+                        "relevant": bool(item.get("relevant", True)),
+                        "sessions": item.get("sessions", []) if isinstance(item.get("sessions"), list) else []
+                    })
+            if topics:
+                return topics
     except Exception as e:
         print(f"[Topic Extraction Fallback] Gemini topic scan failed: {e}")
 
@@ -837,11 +853,13 @@ TRANSCRIPTS TO ANALYZE:
     fallback_topics = []
     for s in sessions_data:
         s_name = s.get("name", "Session")
-        txt = s.get("transcript_content") or ""
+        txt = s.get("transcript_content") or s.get("transcript") or s.get("sop_content") or ""
         headings = re.findall(r'^#{2,3}\s+(.+)$', txt, re.MULTILINE)
         filtered_headings = [
             h.strip() for h in headings
-            if h.strip() and "Technical Transcript" not in h and "Metadata" not in h
+            if h.strip() and not any(
+                skip in h.lower() for skip in ("technical transcript", "master video transcript", "metadata")
+            )
         ]
         if filtered_headings:
             for h in filtered_headings[:4]:

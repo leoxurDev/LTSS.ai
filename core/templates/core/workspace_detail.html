@@ -554,6 +554,14 @@
   document.addEventListener('DOMContentLoaded', renderTudPreview);
   document.addEventListener('ltss:theme-changed', renderTudPreview);
 
+  function _escTopicHtml(str) {
+    return String(str || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
   async function scanWorkspaceTopics(workspaceId) {
     const btn = document.getElementById('scanTopicsBtn');
     const container = document.getElementById('topicsScanContainer');
@@ -571,7 +579,7 @@
         body: JSON.stringify({ session_ids: sessionIds })
       });
       const data = await resp.json();
-      if (!data.success) throw new Error(data.error || 'Topic scan failed');
+      if (!resp.ok || !data.success) throw new Error(data.error || 'Topic scan failed');
       const items = data.topics || [];
       if (!items.length) {
         container.innerHTML = '<div class="text-muted-adaptive small">No distinct topics found.</div>';
@@ -579,15 +587,15 @@
       }
       container.innerHTML = items.map(t => `
         <label class="glass-pill px-3 py-2 d-flex align-items-start gap-2 rounded-3">
-          <input type="checkbox" name="selected_topics" value="${(t.topic || '').replace(/"/g, '&quot;')}" ${t.relevant !== false ? 'checked' : ''} class="form-check-input mt-1">
+          <input type="checkbox" name="selected_topics" value="${_escTopicHtml(t.topic)}" ${t.relevant !== false ? 'checked' : ''} class="form-check-input mt-1">
           <div class="small">
-            <div class="fw-bold">${t.topic || 'Topic'} ${t.relevant === false ? '<span class="badge bg-secondary ms-1">Off-topic</span>' : ''}</div>
-            <div class="text-muted-adaptive" style="font-size:0.75rem;">${t.description || ''}</div>
+            <div class="fw-bold">${_escTopicHtml(t.topic || 'Topic')} ${t.relevant === false ? '<span class="badge bg-secondary ms-1">Off-topic</span>' : ''}</div>
+            <div class="text-muted-adaptive" style="font-size:0.75rem;">${_escTopicHtml(t.description || '')}</div>
           </div>
         </label>
       `).join('');
     } catch (e) {
-      container.innerHTML = `<div class="text-danger small">${e.message}</div>`;
+      container.innerHTML = `<div class="text-danger small">${_escTopicHtml(e.message)}</div>`;
     } finally {
       btn.disabled = false;
       btn.textContent = 'Scan Transcripts for Relevant Topics';
