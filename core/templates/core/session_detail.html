@@ -53,7 +53,9 @@
         </button>
         {% endif %}
         {% if perms.can_generate_sop %}
-        <form method="post" action="/sessions/{{ session.id }}/generate-sop/" class="d-inline">
+        <form method="post" action="/sessions/{{ session.id }}/generate-sop/" class="d-inline"
+              data-ltss-title="Generating Technical SOP"
+              data-ltss-stages="Reading full video transcript|Structuring Layman-to-Expert steps & code|Building Mermaid workflows & checks|Saving Technical SOP">
           {% csrf_token %}
           <button type="submit" class="btn btn-sm btn-glass-ghost watch-full-btn d-inline-flex align-items-center gap-1.5">
             <i data-lucide="file-plus-2" style="width: 14px; height: 14px;"></i>
@@ -148,7 +150,9 @@
           </div>
           <div class="d-flex flex-wrap gap-2">
             {% if perms.can_process_ai %}
-            <form method="post" action="/sessions/{{ session.id }}/refine-transcript/" class="d-inline">
+            <form method="post" action="/sessions/{{ session.id }}/refine-transcript/" class="d-inline"
+                  data-ltss-title="Refining Master Transcript"
+                  data-ltss-stages="Reviewing transcript timeline|Formatting chapters, code & plain-English notes|Aligning verified video frames|Saving transcript revision">
               {% csrf_token %}
               <button type="submit" class="btn btn-sm btn-glass-ghost" title="Upgrade transcript prose & technical chapters via AI">
                 Refine Transcript
@@ -156,7 +160,9 @@
             </form>
             {% endif %}
             {% if perms.can_generate_sop %}
-            <form method="post" action="/sessions/{{ session.id }}/generate-sop/" class="d-inline">
+            <form method="post" action="/sessions/{{ session.id }}/generate-sop/" class="d-inline"
+                  data-ltss-title="Generating Technical SOP"
+                  data-ltss-stages="Reading full video transcript|Structuring Layman-to-Expert steps & code|Building Mermaid workflows & checks|Saving Technical SOP">
               {% csrf_token %}
               <button type="submit" class="btn btn-sm btn-glass-primary">Generate Technical SOP from Transcript</button>
             </form>
@@ -238,7 +244,9 @@
           </div>
           <div class="d-flex flex-wrap gap-2">
             {% if perms.can_generate_sop %}
-            <form method="post" action="/sessions/{{ session.id }}/enrich-sop/" class="d-inline">
+            <form method="post" action="/sessions/{{ session.id }}/enrich-sop/" class="d-inline"
+                  data-ltss-title="Enriching Technical SOP"
+                  data-ltss-stages="Scanning full session transcript|Deepening plain-English & expert details|Building troubleshooting decision matrix|Saving enriched SOP">
               {% csrf_token %}
               <button type="submit" class="btn btn-sm btn-glass-ghost" title="Deepen with CLI commands, assertions, error matrix & rollback runbook">
                 Enrich SOP with AI
@@ -309,7 +317,9 @@
         <div class="text-center py-4">
           <p class="text-muted-adaptive mb-3">Generate a detailed Technical SOP directly from the session transcript.</p>
           {% if perms.can_generate_sop %}
-          <form method="post" action="/sessions/{{ session.id }}/generate-sop/">
+          <form method="post" action="/sessions/{{ session.id }}/generate-sop/"
+                data-ltss-title="Generating Technical SOP"
+                data-ltss-stages="Reading full video transcript|Structuring Layman-to-Expert steps & code|Building Mermaid workflows & checks|Saving Technical SOP">
             {% csrf_token %}
             <button type="submit" class="btn btn-glass-primary btn-sm">Generate Technical SOP</button>
           </form>

@@ -1,0 +1,366 @@
+/* ==========================================================================
+   LTSS.ai — Apple-Inspired Frosted Glass Theme for Django Admin
+   Harmonizes /admin/ seamlessly with LTSS.ai Light & Dark Vibrancy surfaces
+   ========================================================================== */
+
+html[data-theme="light"],
+:root {
+  --ltss-admin-bg: radial-gradient(circle at 8% 6%, rgba(0, 122, 255, 0.14), transparent 38%),
+                   radial-gradient(circle at 90% 10%, rgba(88, 86, 214, 0.14), transparent 40%),
+                   radial-gradient(circle at 52% 94%, rgba(56, 189, 248, 0.12), transparent 46%),
+                   linear-gradient(180deg, #f5f7fb 0%, #edf1f8 100%);
+  --primary: #007aff;
+  --secondary: #ffffff;
+  --accent: #007aff;
+  --primary-fg: #ffffff;
+  --body-fg: #0f172a;
+  --body-bg: #f3f6fb;
+  --body-quiet-color: #64748b;
+  --body-loud-color: #0f172a;
+  --header-color: #0f172a;
+  --header-branding-color: #0f172a;
+  --header-bg: rgba(255, 255, 255, 0.86);
+  --header-link-color: #007aff;
+  --breadcrumbs-bg: rgba(255, 255, 255, 0.62);
+  --breadcrumbs-fg: #64748b;
+  --breadcrumbs-link-fg: #007aff;
+  --link-fg: #007aff;
+  --link-hover-color: #0056cc;
+  --link-selected-fg: #5856d6;
+  --hairline-color: rgba(15, 23, 42, 0.08);
+  --border-color: rgba(15, 23, 42, 0.12);
+  --darkened-bg: rgba(255, 255, 255, 0.65);
+  --selected-bg: rgba(0, 122, 255, 0.10);
+  --selected-row: rgba(0, 122, 255, 0.08);
+  --button-fg: #ffffff;
+  --button-bg: #007aff;
+  --button-hover-bg: #0066eb;
+  --default-button-bg: #007aff;
+  --default-button-hover-bg: #0066eb;
+  --close-button-bg: rgba(100, 116, 139, 0.18);
+  --close-button-hover-bg: rgba(100, 116, 139, 0.30);
+  --delete-button-bg: #e11d48;
+  --delete-button-hover-bg: #be123c;
+  --object-tools-fg: #0f172a;
+  --object-tools-bg: rgba(255, 255, 255, 0.78);
+  --object-tools-hover-bg: rgba(255, 255, 255, 0.96);
+  --ltss-glass-card: rgba(255, 255, 255, 0.74);
+  --ltss-glass-border: rgba(255, 255, 255, 0.88);
+  --ltss-glass-shadow: 0 12px 36px -14px rgba(15, 23, 42, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.92);
+  color-scheme: light;
+}
+
+html[data-theme="dark"] {
+  --ltss-admin-bg: radial-gradient(circle at 12% 10%, rgba(10, 132, 255, 0.22), transparent 42%),
+                   radial-gradient(circle at 86% 16%, rgba(94, 92, 230, 0.20), transparent 40%),
+                   radial-gradient(circle at 50% 92%, rgba(48, 209, 88, 0.10), transparent 46%),
+                   #080c16;
+  --primary: #3b9eff;
+  --secondary: #181e30;
+  --accent: #3b9eff;
+  --primary-fg: #ffffff;
+  --body-fg: #f5f7fb;
+  --body-bg: #080c16;
+  --body-quiet-color: #94a3b8;
+  --body-loud-color: #ffffff;
+  --header-color: #f5f7fb;
+  --header-branding-color: #f5f7fb;
+  --header-bg: rgba(24, 30, 48, 0.86);
+  --header-link-color: #60a5fa;
+  --breadcrumbs-bg: rgba(24, 30, 48, 0.58);
+  --breadcrumbs-fg: #94a3b8;
+  --breadcrumbs-link-fg: #60a5fa;
+  --link-fg: #60a5fa;
+  --link-hover-color: #93c5fd;
+  --link-selected-fg: #a5b4fc;
+  --hairline-color: rgba(255, 255, 255, 0.09);
+  --border-color: rgba(255, 255, 255, 0.14);
+  --darkened-bg: rgba(30, 38, 60, 0.55);
+  --selected-bg: rgba(59, 158, 255, 0.18);
+  --selected-row: rgba(59, 158, 255, 0.15);
+  --button-fg: #ffffff;
+  --button-bg: #0a7aff;
+  --button-hover-bg: #2997ff;
+  --default-button-bg: #0a7aff;
+  --default-button-hover-bg: #2997ff;
+  --object-tools-fg: #f5f7fb;
+  --object-tools-bg: rgba(40, 50, 74, 0.65);
+  --object-tools-hover-bg: rgba(59, 130, 246, 0.28);
+  --ltss-glass-card: rgba(24, 30, 48, 0.68);
+  --ltss-glass-border: rgba(255, 255, 255, 0.13);
+  --ltss-glass-shadow: 0 20px 48px -14px rgba(0, 0, 0, 0.62), inset 0 1px 0 rgba(255, 255, 255, 0.11);
+  color-scheme: dark;
+}
+
+html {
+  height: auto !important;
+  min-height: 100vh !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  background: var(--body-bg) !important;
+}
+
+body {
+  height: auto !important;
+  min-height: 100vh !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Inter", system-ui, sans-serif !important;
+  background: var(--ltss-admin-bg) !important;
+  background-repeat: no-repeat !important;
+  background-attachment: fixed !important;
+  color: var(--body-fg) !important;
+  -webkit-font-smoothing: antialiased;
+}
+
+#container {
+  height: auto !important;
+  min-height: 100vh !important;
+  background: transparent !important;
+}
+
+/* Sticky Frosted Header */
+#header {
+  position: sticky;
+  top: 0;
+  z-index: 1000;
+  background: var(--header-bg) !important;
+  backdrop-filter: blur(26px) saturate(185%);
+  -webkit-backdrop-filter: blur(26px) saturate(185%);
+  border-bottom: 1px solid var(--hairline-color) !important;
+  color: var(--header-color) !important;
+  padding: 10px 24px !important;
+  box-shadow: 0 4px 24px -10px rgba(15, 23, 42, 0.10);
+}
+
+#branding h1 {
+  font-weight: 700 !important;
+  font-size: 1.02rem !important;
+  letter-spacing: -0.02em;
+  color: var(--body-fg) !important;
+}
+
+#branding h1 a:link,
+#branding h1 a:visited {
+  color: var(--body-fg) !important;
+  text-decoration: none;
+}
+
+.ltss-admin-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.ltss-admin-logo-tile {
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  background: linear-gradient(145deg, #2997ff 0%, #5856d6 100%);
+  box-shadow: 0 6px 16px -4px rgba(0, 122, 255, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+}
+
+.ltss-admin-back-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: var(--selected-bg);
+  color: var(--link-fg) !important;
+  font-size: 0.78rem;
+  font-weight: 600;
+  text-decoration: none !important;
+  border: 1px solid var(--hairline-color);
+  margin-left: 8px;
+}
+
+#user-tools {
+  font-size: 0.8rem !important;
+  color: var(--body-quiet-color) !important;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+#user-tools strong {
+  color: var(--body-fg) !important;
+}
+
+#user-tools a:link,
+#user-tools a:visited,
+#user-tools button {
+  color: var(--link-fg) !important;
+  text-transform: none !important;
+  letter-spacing: 0 !important;
+  font-weight: 600 !important;
+}
+
+div.breadcrumbs {
+  background: var(--breadcrumbs-bg) !important;
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border-bottom: 1px solid var(--hairline-color) !important;
+  color: var(--breadcrumbs-fg) !important;
+  padding: 9px 24px !important;
+  font-size: 0.82rem !important;
+}
+
+div.breadcrumbs a:link,
+div.breadcrumbs a:visited {
+  color: var(--breadcrumbs-link-fg) !important;
+}
+
+/* Main Content & Frosted Cards */
+#content {
+  padding: 22px 24px !important;
+}
+
+#content > h1 {
+  font-weight: 700 !important;
+  letter-spacing: -0.02em;
+  color: var(--body-fg) !important;
+  font-size: 1.45rem !important;
+  margin-bottom: 16px !important;
+}
+
+.module,
+#content-related,
+#changelist,
+.submit-row,
+#nav-sidebar,
+.aligned fieldset,
+#changelist-filter,
+.login #container {
+  background: var(--ltss-glass-card) !important;
+  backdrop-filter: blur(22px) saturate(175%);
+  -webkit-backdrop-filter: blur(22px) saturate(175%);
+  border: 1px solid var(--ltss-glass-border) !important;
+  border-radius: 16px !important;
+  box-shadow: var(--ltss-glass-shadow) !important;
+  overflow: hidden;
+}
+
+.module h2,
+.module caption,
+.inline-group h2,
+#changelist-filter h2 {
+  background: var(--selected-bg) !important;
+  color: var(--body-fg) !important;
+  font-weight: 700 !important;
+  font-size: 0.78rem !important;
+  letter-spacing: 0.04em !important;
+  padding: 10px 14px !important;
+  border-bottom: 1px solid var(--hairline-color) !important;
+}
+
+.module caption a:link,
+.module caption a:visited,
+.module h2 a:link,
+.module h2 a:visited {
+  color: var(--body-fg) !important;
+}
+
+.module table,
+#changelist table {
+  background: transparent !important;
+}
+
+.module table th,
+.module table td,
+#result_list th,
+#result_list td {
+  border-bottom: 1px solid var(--hairline-color) !important;
+  padding: 9px 12px !important;
+  background: transparent !important;
+  color: var(--body-fg) !important;
+}
+
+#result_list thead th {
+  background: var(--selected-bg) !important;
+  color: var(--body-fg) !important;
+}
+
+tr.alt,
+#result_list tbody tr:nth-child(even) {
+  background: var(--darkened-bg) !important;
+}
+
+#result_list tbody tr:hover {
+  background: var(--selected-bg) !important;
+}
+
+/* Search bar, actions bar, inputs, buttons */
+#changelist #toolbar,
+#changelist .actions,
+.paginator {
+  background: transparent !important;
+  border-color: var(--hairline-color) !important;
+  color: var(--body-fg) !important;
+}
+
+input[type="text"],
+input[type="password"],
+input[type="email"],
+input[type="url"],
+input[type="number"],
+textarea,
+select,
+.vTextField {
+  background: var(--darkened-bg) !important;
+  color: var(--body-fg) !important;
+  border: 1px solid var(--border-color) !important;
+  border-radius: 10px !important;
+  padding: 6px 10px !important;
+}
+
+input[type="submit"],
+.button,
+button[type="submit"].default,
+.submit-row input {
+  border-radius: 10px !important;
+  font-weight: 600 !important;
+  padding: 7px 14px !important;
+  box-shadow: 0 4px 14px -4px rgba(0, 122, 255, 0.45);
+}
+
+.submit-row {
+  padding: 12px 16px !important;
+  margin-top: 16px !important;
+}
+
+.object-tools a:link,
+.object-tools a:visited {
+  border-radius: 999px !important;
+  border: 1px solid var(--border-color) !important;
+  padding: 6px 14px !important;
+  font-weight: 600 !important;
+  background: var(--object-tools-bg) !important;
+  color: var(--object-tools-fg) !important;
+}
+
+#nav-sidebar {
+  margin: 18px 0 18px 16px !important;
+}
+
+#content-related {
+  padding: 14px !important;
+}
+
+#content-related h2,
+#content-related h3 {
+  color: var(--body-fg) !important;
+  background: transparent !important;
+  border-bottom: 1px solid var(--hairline-color) !important;
+}
+
+.login #container {
+  max-width: 420px !important;
+  margin: 80px auto !important;
+  padding: 10px !important;
+}

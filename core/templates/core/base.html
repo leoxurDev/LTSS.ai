@@ -91,7 +91,22 @@
     {% block content %}{% endblock %}
   </main>
 
-  <!-- Global Fullscreen Mermaid Inspector Modal (great for Watch -> Theater scaling) -->
+  <!-- Minimal Frosted Status Capsule for Artifact Generation -->
+  <div id="ltssStatusHud" class="ltss-status-hud d-none" role="status" aria-live="polite">
+    <div class="d-flex align-items-center gap-2.5">
+      <div class="ltss-hud-ring" aria-hidden="true"></div>
+      <div class="min-w-0 flex-grow-1">
+        <div class="d-flex align-items-center justify-content-between gap-2">
+          <span id="ltssHudTitle" class="fw-bold text-truncate" style="font-size: 0.84rem;">Generating Artifact</span>
+          <span id="ltssHudTimer" class="badge glass-pill px-2 py-0.5 text-muted-adaptive" style="font-size: 0.68rem; font-variant-numeric: tabular-nums;">00:00</span>
+        </div>
+        <div id="ltssHudStage" class="text-muted-adaptive text-truncate" style="font-size: 0.74rem;">Preparing AI context...</div>
+      </div>
+    </div>
+    <div class="ltss-hud-bar"><div class="ltss-hud-bar-fill"></div></div>
+  </div>
+
+  <!-- Global Fullscreen Mermaid Inspector Modal -->
   <div class="modal fade" id="mermaidZoomModal" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog modal-fullscreen">
       <div class="modal-content glass-modal">
@@ -452,6 +467,86 @@
       el.appendChild(wrapper);
       await _renderSingleMermaidIntoSlot(slot, sanitized, 'ltss_mmd_new_' + Date.now());
     };
+
+    // Minimal live status HUD for long-running artifact generation forms
+    (function() {
+      let timerId = null;
+      let startTs = 0;
+
+      window.showLtssStatusHud = function(title, stagesRaw) {
+        const hud = document.getElementById('ltssStatusHud');
+        const titleEl = document.getElementById('ltssHudTitle');
+        const stageEl = document.getElementById('ltssHudStage');
+        const timerEl = document.getElementById('ltssHudTimer');
+        if (!hud || !titleEl || !stageEl || !timerEl) return;
+
+        const stages = String(stagesRaw || 'Synthesizing with AI...')
+          .split('|')
+          .map(s => s.trim())
+          .filter(Boolean);
+        titleEl.textContent = title || 'Generating Artifact';
+        stageEl.textContent = stages[0] || 'Working...';
+        timerEl.textContent = '00:00';
+        hud.classList.remove('d-none');
+
+        if (timerId) clearInterval(timerId);
+        startTs = Date.now();
+        timerId = setInterval(() => {
+          const secs = Math.floor((Date.now() - startTs) / 1000);
+          const mm = String(Math.floor(secs / 60)).padStart(2, '0');
+          const ss = String(secs % 60).padStart(2, '0');
+          timerEl.textContent = `${mm}:${ss}`;
+          const idx = Math.min(stages.length - 1, Math.floor(secs / 4.5));
+          if (stages[idx]) stageEl.textContent = stages[idx];
+        }, 500);
+      };
+
+      window.resetLtssStatusHud = function() {
+        if (timerId) {
+          clearInterval(timerId);
+          timerId = null;
+        }
+        const hud = document.getElementById('ltssStatusHud');
+        if (hud) hud.classList.add('d-none');
+        document.querySelectorAll('button[data-ltss-locked="1"]').forEach(btn => {
+          btn.disabled = false;
+          if (btn.dataset.ltssOrigHtml !== undefined) btn.innerHTML = btn.dataset.ltssOrigHtml;
+          delete btn.dataset.ltssLocked;
+        });
+      };
+
+      document.addEventListener('submit', (evt) => {
+        const form = evt.target;
+        if (!(form instanceof HTMLFormElement)) return;
+        const title = form.getAttribute('data-ltss-title');
+        if (!title) return;
+
+        if (form.dataset.ltssSubmitting === '1') {
+          evt.preventDefault();
+          return;
+        }
+        form.dataset.ltssSubmitting = '1';
+
+        const stages = form.getAttribute('data-ltss-stages') || '';
+        // Hide open Bootstrap modal smoothly so the floating frosted capsule is unobstructed
+        if (window.bootstrap && window.bootstrap.Modal) {
+          document.querySelectorAll('.modal.show').forEach(m => {
+            window.bootstrap.Modal.getInstance(m)?.hide();
+          });
+        }
+        form.querySelectorAll('button[type="submit"], button:not([type])').forEach(btn => {
+          btn.dataset.ltssOrigHtml = btn.innerHTML;
+          btn.dataset.ltssLocked = '1';
+          btn.disabled = true;
+          btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span>Generating...';
+        });
+        window.showLtssStatusHud(title, stages);
+      });
+
+      window.addEventListener('pageshow', (e) => {
+        if (e.persisted) window.resetLtssStatusHud();
+      });
+    })();
   </script>
   {% block extra_scripts %}{% endblock %}
 </body>

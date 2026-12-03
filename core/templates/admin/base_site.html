@@ -1,0 +1,54 @@
+{% extends "admin/base.html" %}
+{% load static %}
+
+{% block title %}{% if subtitle %}{{ subtitle }} | {% endif %}{{ title }} | LTSS.ai Admin{% endblock %}
+
+{% block extrastyle %}
+  {{ block.super }}
+  <link rel="stylesheet" href="{% static 'css/ltss-admin-glass.css' %}">
+{% endblock %}
+
+{% block extrahead %}
+  {{ block.super }}
+  <script>
+    (function () {
+      const appTheme = localStorage.getItem('ltss_glass_theme');
+      if (appTheme === 'dark' || appTheme === 'light') {
+        document.documentElement.setAttribute('data-theme', appTheme);
+        localStorage.setItem('theme', appTheme);
+      }
+      document.addEventListener('DOMContentLoaded', () => {
+        const toggleBtn = document.querySelector('button.theme-toggle');
+        if (toggleBtn) {
+          toggleBtn.addEventListener('click', () => {
+            setTimeout(() => {
+              const t = document.documentElement.getAttribute('data-theme');
+              if (t === 'dark' || t === 'light') {
+                localStorage.setItem('ltss_glass_theme', t);
+              }
+            }, 30);
+          });
+        }
+      });
+    })();
+  </script>
+{% endblock %}
+
+{% block branding %}
+<div class="ltss-admin-brand">
+  <span class="ltss-admin-logo-tile" aria-hidden="true">
+    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <polygon points="12 2 2 7 12 12 22 7 12 2"></polygon>
+      <polyline points="2 17 12 22 22 17"></polyline>
+      <polyline points="2 12 12 17 22 12"></polyline>
+    </svg>
+  </span>
+  <h1 id="site-name"><a href="{% url 'admin:index' %}">{{ site_header|default:"LTSS.ai Superuser Administration" }}</a></h1>
+  <a href="/" class="ltss-admin-back-pill">&larr; Back to App</a>
+</div>
+{% if user.is_anonymous %}
+  {% include "admin/color_theme_toggle.html" %}
+{% endif %}
+{% endblock %}
+
+{% block nav-global %}{% endblock %}

@@ -355,7 +355,9 @@
         <h5 class="modal-title fw-bold">Generate Assessment (Videos, SOPs &amp; TUD)</h5>
         <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
       </div>
-      <form method="post" action="/workspaces/{{ workspace.id }}/assessments/generate/">
+      <form method="post" action="/workspaces/{{ workspace.id }}/assessments/generate/"
+            data-ltss-title="Generating Assessment"
+            data-ltss-stages="Reading TUD, SOPs & transcripts|Creating MCQ, Multi-Select, Matching & Case Studies|Building SME Answer Key (90% pass)|Saving assessment">
         {% csrf_token %}
         <div class="modal-body d-grid gap-3">
           <div>
@@ -404,7 +406,9 @@
         <h5 class="modal-title fw-bold">Add Session (DB Compressed Media)</h5>
         <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
       </div>
-      <form method="post" action="/workspaces/{{ workspace.id }}/sessions/create/" enctype="multipart/form-data">
+      <form method="post" action="/workspaces/{{ workspace.id }}/sessions/create/" enctype="multipart/form-data"
+            data-ltss-title="Creating Session &amp; Compressing Media"
+            data-ltss-stages="Receiving video upload or remote link|Compressing media into SQLite|Initializing AI session workspace">
         {% csrf_token %}
         <div class="modal-body d-grid gap-3" x-data="{ src: 'manual_upload' }">
           <div>
@@ -459,7 +463,9 @@
         <h5 class="modal-title fw-bold">Synthesize Relevant-Topic TUD</h5>
         <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
       </div>
-      <form method="post" action="/workspaces/{{ workspace.id }}/generate-tud/">
+      <form method="post" action="/workspaces/{{ workspace.id }}/generate-tud/"
+            data-ltss-title="Synthesizing Workspace TUD"
+            data-ltss-stages="Consolidating filtered sessions & SOPs|Authoring Part I (Foundations & Book Map)|Authoring Part II (Deep Integration & Labs)|Rendering diagrams & saving TUD">
         {% csrf_token %}
         <div class="modal-body d-grid gap-3">
           <div>
