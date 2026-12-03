@@ -1,0 +1,692 @@
+{% extends "core/base.html" %}
+{% block title %}{{ workspace.name }} — Workspace — LTSS.ai{% endblock %}
+
+{% block content %}
+<div class="d-grid gap-3 gap-md-4"
+     x-data="{
+       tab: (new URLSearchParams(window.location.search).get('tab') === 'tud') ? 'tud' :
+            ((new URLSearchParams(window.location.search).get('tab') === 'assessments') ? 'assessments' : 'sessions'),
+       editingTud: false,
+       rawTudMode: false,
+       copilotOpen: false,
+       copilotBusy: false,
+       copilotInstruction: '',
+       copilotReply: '',
+       wsQaOpen: false,
+       wsQaInput: '',
+       wsQaBusy: false,
+       wsQaHistory: []
+     }">
+
+  <!-- Workspace Header -->
+  <section class="glass-panel">
+    <div class="d-flex flex-column flex-lg-row align-items-start align-items-lg-center justify-content-between gap-3">
+      <div>
+        <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
+          <a href="/" class="badge glass-pill text-decoration-none px-2 py-1" style="font-size: 0.72rem;">&larr; Workspaces</a>
+          <span class="badge glass-pill px-2.5 py-1" style="color: var(--accent); font-size: 0.72rem;">{{ workspace.domain }}</span>
+          {% if ws_storage.orig_mb > 0 %}
+          <span class="badge glass-pill px-2.5 py-1 text-success" style="font-size: 0.72rem;">
+            DB Compressed: {{ ws_storage.comp_mb }} MB ({{ ws_storage.saved_pct }}% saved)
+          </span>
+          {% endif %}
+        </div>
+        <h1 class="fw-bold mb-1" style="font-size: var(--font-title);">{{ workspace.name }}</h1>
+        <p class="text-muted-adaptive mb-0 hide-on-watch" style="font-size: 0.85rem;">
+          {{ workspace.description|default:"Manage recording sessions, filter relevant topics, and synthesize your Workspace Technical Understanding Document (TUD)." }}
+        </p>
+      </div>
+
+      <div class="d-flex flex-wrap align-items-center gap-2 w-100 w-lg-auto justify-content-lg-end">
+        {% if perms.can_create_session %}
+        <button type="button" class="btn btn-glass-primary watch-full-btn btn-sm d-inline-flex align-items-center gap-1.5"
+                data-bs-toggle="modal" data-bs-target="#newSessionModal">
+          <i data-lucide="video" style="width: 14px; height: 14px;"></i>
+          <span>Add Session</span>
+        </button>
+        {% endif %}
+        {% if perms.can_generate_tud %}
+        <button type="button" class="btn btn-glass-ghost watch-full-btn btn-sm d-inline-flex align-items-center gap-1.5"
+                data-bs-toggle="modal" data-bs-target="#generateTudModal">
+          <i data-lucide="sparkles" style="width: 14px; height: 14px;"></i>
+          <span>Generate TUD (Relevant Topics)</span>
+        </button>
+        {% endif %}
+        <button type="button" @click="wsQaOpen = !wsQaOpen" class="btn btn-glass-ghost watch-full-btn btn-sm d-inline-flex align-items-center gap-1.5">
+          <i data-lucide="message-square" style="width: 14px; height: 14px;"></i>
+          <span>Ask Workspace AI</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Workspace AI Copilot Q&A Assistant -->
+    <div x-show="wsQaOpen" class="mt-3 pt-3 border-top border-secondary border-opacity-10">
+      <div class="glass-pill rounded-4 p-3">
+        <div class="d-flex justify-content-between align-items-center mb-2">
+          <strong class="small">Workspace AI Copilot &mdash; Q&amp;A across Transcripts, SOPs &amp; TUD</strong>
+          <button type="button" class="btn btn-sm btn-glass-ghost py-0 px-2" @click="wsQaOpen=false">&times;</button>
+        </div>
+        <div id="wsQaMessages" class="d-grid gap-2 mb-2" style="max-height: 360px; overflow-y: auto;"></div>
+        <div class="d-flex flex-column flex-sm-row gap-2">
+          <input type="text" x-model="wsQaInput" @keydown.enter="askWorkspaceCopilot({{ workspace.id }}, $data)"
+                 class="form-control glass-input form-control-sm"
+                 placeholder="Ask anything about sessions, architectures, setups, SOPs, or TUD in {{ workspace.name|escapejs }}...">
+          <button type="button" :disabled="wsQaBusy" @click="askWorkspaceCopilot({{ workspace.id }}, $data)" class="btn btn-sm btn-glass-primary watch-full-btn">
+            <span x-text="wsQaBusy ? 'Thinking...' : 'Ask Copilot'"></span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Segmented Switcher -->
+    <div class="d-flex flex-wrap gap-2 mt-3 pt-3 border-top border-secondary border-opacity-10">
+      <button type="button" @click="tab='sessions'"
+              :class="tab==='sessions' ? 'btn-glass-primary' : 'btn-glass-ghost'"
+              class="btn btn-sm">
+        Sessions ({{ sessions.count }})
+      </button>
+      <button type="button" @click="tab='tud'; $nextTick(renderTudPreview)"
+              :class="tab==='tud' ? 'btn-glass-primary' : 'btn-glass-ghost'"
+              class="btn btn-sm">
+        Technical Understanding Doc (TUD){% if tud_doc %} v{{ tud_doc.version }}{% endif %}
+      </button>
+      <button type="button" @click="tab='assessments'"
+              :class="tab==='assessments' ? 'btn-glass-primary' : 'btn-glass-ghost'"
+              class="btn btn-sm">
+        Assessments ({{ assessment_rows|length }})
+      </button>
+    </div>
+
+    {% if request.GET.error %}
+    <div class="alert alert-warning py-2 px-3 rounded-3 mt-3 mb-0 small">
+      {{ request.GET.error }}
+    </div>
+    {% endif %}
+  </section>
+
+  <!-- Sessions Grid Tab -->
+  <section x-show="tab==='sessions'" x-cloak>
+    <div class="d-grid gap-3">
+    {% if sessions %}
+    <div class="adaptive-grid-cards">
+      {% for s in sessions %}
+      <div class="glass-panel glass-card-interactive d-flex flex-column justify-content-between gap-2.5">
+        <div>
+          <div class="d-flex align-items-center justify-content-between gap-2 mb-2">
+            <span class="badge glass-pill px-2 py-1" style="font-size: 0.68rem;">{{ s.get_status_display }}</span>
+            {% if s.compressed_size_bytes > 0 %}
+            <span class="badge glass-pill px-2 py-1 text-success" style="font-size: 0.68rem;">
+              DB {{ s.storage_savings_percent }}% saved
+            </span>
+            {% endif %}
+          </div>
+          <h3 class="fw-bold mb-1" style="font-size: var(--font-subtitle);">{{ s.name }}</h3>
+          <div class="text-muted-adaptive small">
+            {{ s.get_source_type_display }} &bull; {{ s.duration }}
+          </div>
+        </div>
+        <div class="d-flex align-items-center justify-content-between gap-2 pt-2 border-top border-secondary border-opacity-10">
+          <a href="/sessions/{{ s.id }}/" class="btn btn-sm btn-glass-primary watch-full-btn">
+            Open Session &rarr;
+          </a>
+          {% if perms.can_create_session %}
+          <form method="post" action="/sessions/{{ s.id }}/delete/" onsubmit="return confirm('Delete session and free compressed DB storage?');">
+            {% csrf_token %}
+            <button type="submit" class="btn btn-sm btn-glass-ghost text-danger px-2">
+              <i data-lucide="trash-2" style="width: 14px; height: 14px;"></i>
+            </button>
+          </form>
+          {% endif %}
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+    {% else %}
+    <div class="glass-panel text-center py-4">
+      <p class="text-muted-adaptive mb-3">No sessions in this workspace yet. Upload a video recording to store it compressed in the DB.</p>
+      {% if perms.can_create_session %}
+      <div class="d-flex flex-wrap justify-content-center gap-2">
+        <button type="button" class="btn btn-glass-primary btn-sm" data-bs-toggle="modal" data-bs-target="#newSessionModal">+ Upload Session Video</button>
+        <form method="post" action="/workspaces/{{ workspace.id }}/sessions/demo/">
+          {% csrf_token %}
+          <button type="submit" class="btn btn-glass-ghost btn-sm">Create Sample Architecture Session</button>
+        </form>
+      </div>
+      {% endif %}
+    </div>
+    {% endif %}
+    </div>
+  </section>
+
+  <!-- TUD Document Tab -->
+  <section x-show="tab==='tud'" x-cloak>
+    <div class="d-grid gap-3">
+    {% if tud_doc %}
+    <div class="glass-panel">
+      <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 pb-3 mb-3 border-bottom border-secondary border-opacity-10 cq-stack">
+        <div class="d-flex flex-wrap align-items-center gap-2">
+          <span class="badge glass-pill px-2.5 py-1" style="color: var(--accent);">v{{ tud_doc.version }}</span>
+          <span class="badge glass-pill px-2.5 py-1">{{ tud_doc.get_status_display }}</span>
+        </div>
+
+        <div class="d-flex flex-wrap align-items-center gap-2">
+          {% if perms.can_use_copilot %}
+          <button type="button" @click="copilotOpen = !copilotOpen" class="btn btn-sm btn-glass-ghost">
+            AI Copilot
+          </button>
+          {% endif %}
+          {% if perms.can_edit_docs %}
+          <button type="button" @click="editingTud = !editingTud; rawTudMode = false; if(!editingTud) $nextTick(renderTudPreview)" class="btn btn-sm btn-glass-ghost">
+            <span x-text="editingTud ? 'Done Editing' : 'Edit TUD Inline'"></span>
+          </button>
+          {% endif %}
+          {% if perms.can_request_approval %}
+          <button type="button" class="btn btn-sm btn-glass-primary" data-bs-toggle="modal" data-bs-target="#tudApprovalModal">
+            Request SME Approval
+          </button>
+          {% endif %}
+          <div class="dropdown">
+            <button class="btn btn-sm btn-glass-ghost dropdown-toggle" type="button" data-bs-toggle="dropdown">
+              Download
+            </button>
+            <ul class="dropdown-menu dropdown-menu-end">
+              <li><a class="dropdown-item" href="/documents/{{ tud_doc.id }}/export/docx/">Word (.docx)</a></li>
+              <li><a class="dropdown-item" href="/documents/{{ tud_doc.id }}/export/pdf/">PDF (.pdf)</a></li>
+              <li><a class="dropdown-item" href="/documents/{{ tud_doc.id }}/export/md/">Markdown (.md)</a></li>
+            </ul>
+          </div>
+        </div>
+      </div>
+
+      <!-- In-Place Visual Rich Editor Toolbar -->
+      {% if perms.can_edit_docs %}
+      <div x-show="editingTud" x-cloak>
+        <div class="rich-toolbar d-flex flex-wrap align-items-center justify-content-between gap-2">
+          <div x-show="!rawTudMode">
+            <div class="d-flex flex-wrap align-items-center gap-1">
+              <button type="button" onclick="execDocFormat('tudRenderedCanvas','formatBlock','H1')" class="btn btn-sm btn-glass-ghost py-0 px-2">H1</button>
+              <button type="button" onclick="execDocFormat('tudRenderedCanvas','formatBlock','H2')" class="btn btn-sm btn-glass-ghost py-0 px-2">H2</button>
+              <button type="button" onclick="execDocFormat('tudRenderedCanvas','formatBlock','H3')" class="btn btn-sm btn-glass-ghost py-0 px-2">H3</button>
+              <button type="button" onclick="execDocFormat('tudRenderedCanvas','bold')" class="btn btn-sm btn-glass-ghost py-0 px-2 fw-bold">B</button>
+              <button type="button" onclick="execDocFormat('tudRenderedCanvas','italic')" class="btn btn-sm btn-glass-ghost py-0 px-2 fst-italic">I</button>
+              <button type="button" onclick="execDocFormat('tudRenderedCanvas','insertUnorderedList')" class="btn btn-sm btn-glass-ghost py-0 px-2">&bull; List</button>
+              <button type="button" onclick="execDocFormat('tudRenderedCanvas','insertOrderedList')" class="btn btn-sm btn-glass-ghost py-0 px-2">1. List</button>
+              <button type="button" onclick="insertDocFlowchart('tudRenderedCanvas')" class="btn btn-sm btn-glass-ghost py-0 px-2">+ Flowchart</button>
+            </div>
+          </div>
+          <button type="button" @click="toggleTudSourceMode($data)" class="btn btn-sm btn-glass-ghost py-0 px-2">
+            <span x-text="rawTudMode ? 'Visual Mode' : 'Raw Markdown'"></span>
+          </button>
+        </div>
+      </div>
+      {% endif %}
+
+      <!-- Same Document Visual View & In-Place Rich Editor -->
+      <div x-show="!rawTudMode">
+        <textarea id="tudRawMarkdown" class="d-none">{{ tud_doc.content }}</textarea>
+        <div id="tudRenderedCanvas" class="markdown-body rich-editor-surface" :contenteditable="editingTud ? 'true' : 'false'"></div>
+      </div>
+
+      {% if perms.can_edit_docs %}
+      <div x-show="editingTud" x-cloak>
+        <form method="post" action="/documents/{{ tud_doc.id }}/update/" onsubmit="prepareTudSave()" class="d-grid gap-2 mt-3 pt-3 border-top border-secondary border-opacity-10">
+          {% csrf_token %}
+          <textarea id="tudEditorArea" name="content" rows="18" x-show="rawTudMode" class="form-control glass-input font-monospace" style="font-size: 0.85rem;">{{ tud_doc.content }}</textarea>
+          <div class="d-flex flex-wrap align-items-center gap-2">
+            <input type="text" name="change_notes" value="Updated TUD specification" required class="form-control glass-input flex-grow-1" placeholder="Revision change summary">
+            <button type="submit" class="btn btn-glass-primary watch-full-btn">Save New Revision</button>
+          </div>
+        </form>
+      </div>
+      {% endif %}
+    </div>
+
+    <!-- AI Copilot Panel -->
+    {% if perms.can_use_copilot %}
+    <div x-show="copilotOpen" class="glass-panel border-primary border-opacity-25">
+      <div class="d-flex justify-content-between align-items-center mb-2">
+        <h5 class="fw-bold mb-0">AI Document Copilot (TUD)</h5>
+        <button type="button" class="btn btn-sm btn-glass-ghost" @click="copilotOpen=false">&times;</button>
+      </div>
+      <div class="d-flex flex-wrap gap-2 mb-2">
+        <button type="button" @click="copilotInstruction='Add an architecture sequenceDiagram showing failure recovery and retries'" class="btn btn-sm glass-pill px-2 py-1" style="font-size:0.72rem;">+ Sequence Diagram</button>
+        <button type="button" @click="copilotInstruction='Refine technical accuracy and add SLO / observability metrics table'" class="btn btn-sm glass-pill px-2 py-1" style="font-size:0.72rem;">+ SLO Metrics</button>
+      </div>
+      <div class="d-flex flex-column flex-sm-row gap-2">
+        <input type="text" x-model="copilotInstruction" class="form-control glass-input" placeholder="Instruct Copilot to revise the TUD...">
+        <button type="button" :disabled="copilotBusy" @click="runTudCopilot({{ tud_doc.id }}, $data)" class="btn btn-glass-primary watch-full-btn">
+          <span x-text="copilotBusy ? 'Applying...' : 'Apply with AI'"></span>
+        </button>
+      </div>
+      <p x-show="copilotReply" x-text="copilotReply" class="small text-success mt-2 mb-0"></p>
+    </div>
+    {% endif %}
+
+    {% else %}
+    <div class="glass-panel text-center py-4">
+      <p class="text-muted-adaptive mb-3">No Technical Understanding Document synthesized yet. Scan transcripts to pick only relevant topics and build your TUD.</p>
+      {% if perms.can_generate_tud %}
+      <button type="button" class="btn btn-glass-primary btn-sm" data-bs-toggle="modal" data-bs-target="#generateTudModal">
+        Scan Transcripts &amp; Generate TUD
+      </button>
+      {% endif %}
+    </div>
+    {% endif %}
+    </div>
+  </section>
+
+  <!-- Assessments Tab (Learner 90% Pass + SME Answer Key) -->
+  <section x-show="tab==='assessments'" x-cloak>
+    <div class="d-grid gap-3">
+    <div class="glass-panel d-flex flex-wrap justify-content-between align-items-center gap-2">
+      <div>
+        <h5 class="fw-bold mb-0">Technical Assessments (90% Pass Required)</h5>
+        <div class="small text-muted-adaptive">Case studies, best-answer, multi-select, and matching questions generated from Workspace Videos, SOPs &amp; TUD.</div>
+      </div>
+      {% if perms.can_manage_assessments %}
+      <button type="button" class="btn btn-sm btn-glass-primary watch-full-btn" data-bs-toggle="modal" data-bs-target="#generateAssessmentModal">
+        + Generate Assessment
+      </button>
+      {% endif %}
+    </div>
+
+    {% if assessment_rows %}
+    <div class="adaptive-grid-cards">
+      {% for row in assessment_rows %}
+      <div class="glass-panel glass-card-interactive d-flex flex-column justify-content-between gap-2.5">
+        <div>
+          <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+            <span class="badge glass-pill px-2 py-1" style="color: var(--accent); font-size: 0.7rem;">
+              {{ row.assessment.question_count }} Qs &bull; {{ row.assessment.pass_percentage }}% Pass
+            </span>
+            {% if row.latest_attempt %}
+              <span class="badge {% if row.latest_attempt.passed %}bg-success{% else %}bg-warning text-dark{% endif %}" style="font-size: 0.68rem;">
+                {% if row.latest_attempt.passed %}PASSED {{ row.latest_attempt.score_percent }}%{% else %}{{ row.latest_attempt.score_percent }}% (RETRY){% endif %}
+              </span>
+            {% endif %}
+          </div>
+          <h4 class="fw-bold mb-1" style="font-size: var(--font-subtitle);">{{ row.assessment.title }}</h4>
+          <p class="small text-muted-adaptive mb-0">{{ row.assessment.description|truncatechars:120 }}</p>
+        </div>
+
+        <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 pt-2 border-top border-secondary border-opacity-10">
+          <a href="/assessments/{{ row.assessment.id }}/" class="btn btn-sm btn-glass-primary watch-full-btn">
+            Take Assessment &rarr;
+          </a>
+          <div class="d-flex gap-1">
+            {% if perms.can_view_answer_key %}
+            <a href="/assessments/{{ row.assessment.id }}/answer-key/" class="btn btn-sm btn-glass-ghost">
+              SME Answer Key
+            </a>
+            {% endif %}
+            {% if perms.can_manage_assessments %}
+            <form method="post" action="/assessments/{{ row.assessment.id }}/delete/" onsubmit="return confirm('Delete assessment?');">
+              {% csrf_token %}
+              <button type="submit" class="btn btn-sm btn-glass-ghost text-danger px-2">
+                <i data-lucide="trash-2" style="width: 14px; height: 14px;"></i>
+              </button>
+            </form>
+            {% endif %}
+          </div>
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+    {% else %}
+    <div class="glass-panel text-center py-4">
+      <p class="text-muted-adaptive mb-0">No assessments created yet for this workspace.</p>
+    </div>
+    {% endif %}
+    </div>
+  </section>
+</div>
+
+<!-- Generate Assessment Modal -->
+{% if perms.can_manage_assessments %}
+<div class="modal fade" id="generateAssessmentModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content glass-modal">
+      <div class="modal-header border-bottom border-secondary border-opacity-10">
+        <h5 class="modal-title fw-bold">Generate Assessment (Videos, SOPs &amp; TUD)</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <form method="post" action="/workspaces/{{ workspace.id }}/assessments/generate/">
+        {% csrf_token %}
+        <div class="modal-body d-grid gap-3">
+          <div>
+            <label class="form-label small fw-semibold">Assessment Title</label>
+            <input type="text" name="title" value="{{ workspace.name }} — Technical Certification Assessment" class="form-control glass-input">
+          </div>
+          <div class="row g-2">
+            <div class="col-6">
+              <label class="form-label small fw-semibold">Question Count</label>
+              <input type="number" name="question_count" value="12" min="4" max="25" class="form-control glass-input">
+            </div>
+            <div class="col-6">
+              <label class="form-label small fw-semibold">Pass Threshold (%)</label>
+              <input type="number" name="pass_percentage" value="90" min="50" max="100" class="form-control glass-input">
+            </div>
+          </div>
+          <div>
+            <label class="form-label small fw-semibold">Include Session Sources</label>
+            <div class="d-grid gap-1">
+              {% for ts in transcribed_sessions %}
+              <label class="glass-pill px-3 py-1 d-flex align-items-center gap-2 small">
+                <input type="checkbox" name="session_ids" value="{{ ts.id }}" checked class="form-check-input m-0">
+                <span>{{ ts.name }}</span>
+              </label>
+              {% endfor %}
+            </div>
+            <div class="form-text text-muted-adaptive">Automatically includes the Workspace TUD/SUD and all session SOPs.</div>
+          </div>
+        </div>
+        <div class="modal-footer border-top border-secondary border-opacity-10">
+          <button type="button" class="btn btn-glass-ghost btn-sm" data-bs-dismiss="modal">Cancel</button>
+          <button type="submit" class="btn btn-glass-primary btn-sm">Generate Questions + SME Key</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+{% endif %}
+
+<!-- Add Session Modal (4-Way Upload Compressed in DB) -->
+{% if perms.can_create_session %}
+<div class="modal fade" id="newSessionModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content glass-modal">
+      <div class="modal-header border-bottom border-secondary border-opacity-10">
+        <h5 class="modal-title fw-bold">Add Session (DB Compressed Media)</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <form method="post" action="/workspaces/{{ workspace.id }}/sessions/create/" enctype="multipart/form-data">
+        {% csrf_token %}
+        <div class="modal-body d-grid gap-3" x-data="{ src: 'manual_upload' }">
+          <div>
+            <label class="form-label small fw-semibold">Session Title *</label>
+            <input type="text" name="name" required class="form-control glass-input" placeholder="e.g. Core Architecture Walkthrough">
+          </div>
+          <div class="row g-2">
+            <div class="col-12 col-sm-6">
+              <label class="form-label small fw-semibold">SME Name</label>
+              <input type="text" name="sme_name" class="form-control glass-input" placeholder="Speaker / SME">
+            </div>
+            <div class="col-12 col-sm-6">
+              <label class="form-label small fw-semibold">SME Email</label>
+              <input type="email" name="sme_email" value="{{ workspace.sme_default_email }}" class="form-control glass-input">
+            </div>
+          </div>
+          <div>
+            <label class="form-label small fw-semibold">Video Source</label>
+            <select name="source_type" x-model="src" class="form-select glass-input">
+              <option value="manual_upload">Local File Upload (Compressed in DB)</option>
+              <option value="gdrive">Google Drive Shared Link</option>
+              <option value="sharepoint">SharePoint / OneDrive URL</option>
+              <option value="url">YouTube / Direct Video URL</option>
+            </select>
+          </div>
+          <div x-show="src==='manual_upload'">
+            <label class="form-label small fw-semibold">Select Video / Audio File</label>
+            <input type="file" name="media_file" accept="video/*,audio/*" class="form-control glass-input">
+            <div class="form-text text-muted-adaptive">Automatically H.264/zlib compressed into SQLite for optimal disk &amp; DB utilization.</div>
+          </div>
+          <div x-show="src!=='manual_upload'">
+            <label class="form-label small fw-semibold">Video URL</label>
+            <input type="url" name="source_url" class="form-control glass-input" placeholder="https://...">
+          </div>
+        </div>
+        <div class="modal-footer border-top border-secondary border-opacity-10">
+          <button type="button" class="btn btn-glass-ghost btn-sm" data-bs-dismiss="modal">Cancel</button>
+          <button type="submit" class="btn btn-glass-primary btn-sm">Create &amp; Compress Media</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+{% endif %}
+
+<!-- Generate TUD Modal with Relevant-Topic Scanner -->
+{% if perms.can_generate_tud %}
+<div class="modal fade" id="generateTudModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-lg modal-dialog-centered">
+    <div class="modal-content glass-modal">
+      <div class="modal-header border-bottom border-secondary border-opacity-10">
+        <h5 class="modal-title fw-bold">Synthesize Relevant-Topic TUD</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <form method="post" action="/workspaces/{{ workspace.id }}/generate-tud/">
+        {% csrf_token %}
+        <div class="modal-body d-grid gap-3">
+          <div>
+            <label class="form-label small fw-semibold">1. Select Transcribed Sessions</label>
+            <div class="d-grid gap-1.5">
+              {% for ts in transcribed_sessions %}
+              <label class="glass-pill px-3 py-1.5 d-flex align-items-center gap-2 cursor-pointer">
+                <input type="checkbox" name="session_ids" value="{{ ts.id }}" checked class="tud-session-cb form-check-input m-0">
+                <span class="small fw-medium">{{ ts.name }}</span>
+              </label>
+              {% empty %}
+              <p class="small text-muted-adaptive mb-0">No transcribed sessions yet. Extract a session transcript first.</p>
+              {% endfor %}
+            </div>
+          </div>
+
+          <div>
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+              <label class="form-label small fw-semibold mb-0">2. Relevant Technical Topics (Excludes Off-Topic Chatter)</label>
+              <button type="button" onclick="scanWorkspaceTopics({{ workspace.id }})" id="scanTopicsBtn" class="btn btn-sm btn-glass-ghost">
+                Scan Transcripts for Relevant Topics
+              </button>
+            </div>
+            <div id="topicsScanContainer" class="d-grid gap-1.5" style="max-height: 210px; overflow-y: auto;">
+              <p class="small text-muted-adaptive mb-0">Click "Scan Transcripts" to detect and select only relevant technical topics.</p>
+            </div>
+          </div>
+
+          <div>
+            <label class="form-label small fw-semibold">Optional Additional Focus Topics</label>
+            <input type="text" name="focus_topics" class="form-control glass-input" placeholder="e.g. Auth flows, DB schema, Failover runbooks">
+          </div>
+
+          <div class="form-check">
+            <input class="form-check-input" type="checkbox" name="include_sops" value="true" id="incSopsCheck" checked>
+            <label class="form-check-label small" for="incSopsCheck">Include session Technical SOPs during TUD synthesis</label>
+          </div>
+        </div>
+        <div class="modal-footer border-top border-secondary border-opacity-10">
+          <button type="button" class="btn btn-glass-ghost btn-sm" data-bs-dismiss="modal">Cancel</button>
+          <button type="submit" class="btn btn-glass-primary btn-sm">Generate Workspace TUD</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+{% endif %}
+
+{% if tud_doc and perms.can_request_approval %}
+<div class="modal fade" id="tudApprovalModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content glass-modal">
+      <div class="modal-header border-bottom border-secondary border-opacity-10">
+        <h5 class="modal-title fw-bold">Send TUD for SME Approval</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <form method="post" action="/documents/{{ tud_doc.id }}/request-approval/">
+        {% csrf_token %}
+        <div class="modal-body d-grid gap-3">
+          <div>
+            <label class="form-label small fw-semibold">SME Name</label>
+            <input type="text" name="sme_name" value="Subject Matter Expert" class="form-control glass-input">
+          </div>
+          <div>
+            <label class="form-label small fw-semibold">SME Email *</label>
+            <input type="email" name="sme_email" required value="{{ workspace.sme_default_email }}" class="form-control glass-input">
+          </div>
+          <div>
+            <label class="form-label small fw-semibold">Review Notes</label>
+            <textarea name="notes" rows="2" class="form-control glass-input" placeholder="Please verify architecture diagrams and relevant topics."></textarea>
+          </div>
+        </div>
+        <div class="modal-footer border-top border-secondary border-opacity-10">
+          <button type="button" class="btn btn-glass-ghost btn-sm" data-bs-dismiss="modal">Cancel</button>
+          <button type="submit" class="btn btn-glass-primary btn-sm">Send Approval Email</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+{% endif %}
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+  function getCookie(name) {
+    const val = document.cookie.split('; ').find(r => r.startsWith(name + '='));
+    return val ? decodeURIComponent(val.split('=')[1]) : '';
+  }
+
+  function renderTudPreview() {
+    const raw = document.getElementById('tudRawMarkdown')?.value;
+    const target = document.getElementById('tudRenderedCanvas');
+    if (target) window.renderMarkdownAndMermaid(raw || '', target);
+  }
+
+  document.addEventListener('DOMContentLoaded', renderTudPreview);
+  document.addEventListener('ltss:theme-changed', renderTudPreview);
+
+  async function scanWorkspaceTopics(workspaceId) {
+    const btn = document.getElementById('scanTopicsBtn');
+    const container = document.getElementById('topicsScanContainer');
+    const sessionIds = Array.from(document.querySelectorAll('.tud-session-cb:checked')).map(el => parseInt(el.value, 10));
+    if (!sessionIds.length) {
+      container.innerHTML = '<div class="text-danger small">Select at least one transcribed session.</div>';
+      return;
+    }
+    btn.disabled = true;
+    btn.textContent = 'Scanning...';
+    try {
+      const resp = await fetch(`/workspaces/${workspaceId}/topics/`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCookie('csrftoken') },
+        body: JSON.stringify({ session_ids: sessionIds })
+      });
+      const data = await resp.json();
+      if (!data.success) throw new Error(data.error || 'Topic scan failed');
+      const items = data.topics || [];
+      if (!items.length) {
+        container.innerHTML = '<div class="text-muted-adaptive small">No distinct topics found.</div>';
+        return;
+      }
+      container.innerHTML = items.map(t => `
+        <label class="glass-pill px-3 py-2 d-flex align-items-start gap-2 rounded-3">
+          <input type="checkbox" name="selected_topics" value="${(t.topic || '').replace(/"/g, '&quot;')}" ${t.relevant !== false ? 'checked' : ''} class="form-check-input mt-1">
+          <div class="small">
+            <div class="fw-bold">${t.topic || 'Topic'} ${t.relevant === false ? '<span class="badge bg-secondary ms-1">Off-topic</span>' : ''}</div>
+            <div class="text-muted-adaptive" style="font-size:0.75rem;">${t.description || ''}</div>
+          </div>
+        </label>
+      `).join('');
+    } catch (e) {
+      container.innerHTML = `<div class="text-danger small">${e.message}</div>`;
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Scan Transcripts for Relevant Topics';
+    }
+  }
+
+  function toggleTudSourceMode(state) {
+    const canvas = document.getElementById('tudRenderedCanvas');
+    const ta = document.getElementById('tudEditorArea');
+    if (!state.rawTudMode) {
+      if (canvas && ta) ta.value = window.serializeCanvasToMarkdown(canvas);
+      state.rawTudMode = true;
+    } else {
+      const hidden = document.getElementById('tudRawMarkdown');
+      if (ta && hidden) hidden.value = ta.value;
+      state.rawTudMode = false;
+      renderTudPreview();
+    }
+  }
+
+  function prepareTudSave() {
+    const canvas = document.getElementById('tudRenderedCanvas');
+    const ta = document.getElementById('tudEditorArea');
+    if (ta && canvas && canvas.getAttribute('contenteditable') === 'true' && !ta.offsetParent) {
+      ta.value = window.serializeCanvasToMarkdown(canvas);
+    }
+  }
+
+  async function askWorkspaceCopilot(workspaceId, state) {
+    const q = (state.wsQaInput || '').trim();
+    if (!q) return;
+    state.wsQaBusy = true;
+    const box = document.getElementById('wsQaMessages');
+
+    const userBubble = document.createElement('div');
+    userBubble.className = 'p-2 px-3 rounded-3 ms-auto small fw-semibold';
+    userBubble.style.cssText = 'background: var(--accent-soft); color: var(--text-primary); max-width: 85%;';
+    userBubble.textContent = q;
+    box.appendChild(userBubble);
+    state.wsQaInput = '';
+
+    try {
+      const resp = await fetch(`/workspaces/${workspaceId}/copilot/`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCookie('csrftoken') },
+        body: JSON.stringify({ question: q, history: state.wsQaHistory })
+      });
+      const data = await resp.json();
+      if (!data.success) throw new Error(data.error || 'Failed to answer');
+
+      state.wsQaHistory.push({ role: 'user', content: q }, { role: 'assistant', content: data.answer_markdown });
+      const ansBubble = document.createElement('div');
+      ansBubble.className = 'glass-panel p-2 px-3 markdown-body small';
+      box.appendChild(ansBubble);
+      await window.renderMarkdownAndMermaid(data.answer_markdown, ansBubble);
+      box.scrollTop = box.scrollHeight;
+    } catch (e) {
+      const errDiv = document.createElement('div');
+      errDiv.className = 'text-danger small';
+      errDiv.textContent = 'Error: ' + e.message;
+      box.appendChild(errDiv);
+    } finally {
+      state.wsQaBusy = false;
+    }
+  }
+
+  async function runTudCopilot(docId, state) {
+    if (!state.copilotInstruction.trim()) return;
+    state.copilotBusy = true;
+    state.copilotReply = '';
+    const canvas = document.getElementById('tudRenderedCanvas');
+    const editorEl = document.getElementById('tudEditorArea');
+    const hiddenEl = document.getElementById('tudRawMarkdown');
+    const currentMd = (state.editingTud && !state.rawTudMode && canvas)
+      ? window.serializeCanvasToMarkdown(canvas)
+      : ((editorEl && editorEl.value) || (hiddenEl && hiddenEl.value) || '');
+    try {
+      const resp = await fetch(`/documents/${docId}/copilot/`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCookie('csrftoken') },
+        body: JSON.stringify({
+          instruction: state.copilotInstruction,
+          current_content: currentMd
+        })
+      });
+      const data = await resp.json();
+      if (!data.success) throw new Error(data.error || 'Copilot failed');
+      if (editorEl) editorEl.value = data.updated_content;
+      if (hiddenEl) hiddenEl.value = data.updated_content;
+      await window.renderMarkdownAndMermaid(data.updated_content, canvas);
+      state.editingTud = true;
+      state.rawTudMode = false;
+      state.copilotReply = (data.summary || 'Applied changes.') + ' Click "Save New Revision" to commit.';
+      state.copilotInstruction = '';
+    } catch (err) {
+      state.copilotReply = 'Error: ' + err.message;
+    } finally {
+      state.copilotBusy = false;
+    }
+  }
+</script>
+{% endblock %}

@@ -11,19 +11,22 @@
 <div class="space-y-6">
   <!-- Breadcrumb -->
   <nav class="flex items-center text-xs text-slate-500 space-x-2">
-    <a href="/" class="hover:text-brand-600 transition-colors">Applications</a>
+    <a href="/" class="hover:text-brand-600 transition-colors">Workspaces</a>
     <i class="fa-solid fa-chevron-right text-[10px] text-slate-400"></i>
     <a href="/applications/{{ session.application.id }}" class="hover:text-brand-600 transition-colors">{{ session.application.name }}</a>
     <i class="fa-solid fa-chevron-right text-[10px] text-slate-400"></i>
     <span class="text-slate-800 font-semibold">{{ session.name }}</span>
   </nav>
 
-  <!-- Session Control Bar (Apple macOS Glassmorphic Header) -->
+  <!-- Session Control Bar -->
   <div class="glass-card-elevated p-6 rounded-3xl border border-white/80 shadow-apple-glass flex flex-col lg:flex-row lg:items-center justify-between gap-5 relative overflow-hidden">
     <div class="space-y-1.5">
       <div class="flex items-center space-x-2 pb-1">
         <span class="w-2 h-2 rounded-full bg-brand-500"></span>
         <span class="text-[11px] font-semibold text-slate-400 font-mono tracking-wider uppercase">Session Workspace</span>
+        {% if perms and perms.is_readonly %}
+        <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200">Read-Only</span>
+        {% endif %}
       </div>
 
       <div class="flex flex-wrap items-center gap-2.5">
@@ -50,32 +53,42 @@
       <div class="flex flex-wrap items-center text-xs text-slate-500 gap-x-4 gap-y-1 pt-0.5">
         <span><i class="fa-regular fa-clock mr-1 text-slate-400"></i> Duration: <strong>{{ session.duration or 'Auto-detect' }}</strong></span>
         <span><i class="fa-solid fa-user-shield mr-1 text-slate-400"></i> Assigned SME: <strong>{{ session.sme_name or 'SME' }}</strong> ({{ session.sme_email }})</span>
-        <span><i class="fa-solid fa-folder-open mr-1 text-slate-400"></i> App: <strong>{{ session.application.name }}</strong></span>
+        <span><i class="fa-solid fa-folder-open mr-1 text-slate-400"></i> Workspace: <strong>{{ session.application.name }}</strong></span>
       </div>
     </div>
 
     <!-- Action Buttons -->
     <div class="flex flex-wrap items-center gap-2.5 flex-shrink-0">
-      <!-- AI Copilot Trigger Button (Apple Intelligence Glow) -->
+      {% if not perms or perms.can_create_session %}
+      <button type="button" onclick="document.getElementById('uploadSessionMediaModal').classList.remove('hidden')"
+        class="px-3.5 py-2.5 bg-white/90 hover:bg-white text-slate-700 text-xs font-semibold rounded-2xl border border-slate-200/80 shadow-xs transition-all flex items-center space-x-1.5 active:scale-95">
+        <i class="fa-solid fa-cloud-arrow-up text-brand-600"></i>
+        <span>Upload Video</span>
+      </button>
+      {% endif %}
+
+      {% if not perms or perms.can_use_copilot %}
       <button onclick="openCopilotAuto()" type="button" class="apple-intelligence-border px-4 py-2.5 bg-white/95 hover:bg-white text-slate-800 text-xs font-bold rounded-2xl shadow-apple-glass flex items-center space-x-2 transition-all hover:scale-105 active:scale-95 group">
         <i class="fa-solid fa-wand-magic-sparkles text-transparent bg-clip-text bg-gradient-to-r from-purple-500 via-brand-500 to-indigo-500 text-sm group-hover:rotate-12 transition-transform"></i>
-        <span>✨ AI Document Copilot</span>
-        <span class="text-[9px] px-1.5 py-0.2 rounded-full bg-purple-100 text-purple-700 font-bold uppercase tracking-wider">Editor</span>
+        <span>AI Copilot</span>
       </button>
+      {% endif %}
 
+      {% if not perms or perms.can_process_ai %}
       <form id="runAiProcessForm" action="/sessions/{{ session.id }}/process" method="POST" onsubmit="startAiExtraction(event, {{ session.id }})">
         <button id="runAiProcessBtn" type="submit" class="px-4 py-2.5 bg-gradient-to-r from-brand-600 to-indigo-600 hover:from-brand-700 hover:to-indigo-700 text-white text-xs font-semibold rounded-2xl shadow-md transition-all flex items-center space-x-2 active:scale-95">
           <i class="fa-solid fa-sparkles"></i>
-          <span id="runAiProcessBtnText">Run Gemini Extraction</span>
+          <span id="runAiProcessBtnText">Extract Transcript</span>
         </button>
       </form>
 
       <form action="/sessions/{{ session.id }}/generate-demo" method="POST">
         <button type="submit" class="px-3.5 py-2.5 bg-white/80 hover:bg-white text-slate-700 text-xs font-semibold rounded-2xl border border-white/80 shadow-xs transition-colors flex items-center space-x-1.5 active:scale-95" title="Load sample transcript &amp; diagrams">
           <i class="fa-solid fa-wand-magic-sparkles text-brand-600"></i>
-          <span>Populate Demo</span>
+          <span>Demo Data</span>
         </button>
       </form>
+      {% endif %}
     </div>
   </div>
 
@@ -232,7 +245,7 @@
 
         <button onclick="switchTab('sudTab')" id="tab-sudTab" class="tab-btn py-1.5 px-3.5 rounded-lg font-medium text-xs text-slate-600 hover:text-slate-900 flex items-center space-x-1.5 transition-all">
           <i class="fa-solid fa-sitemap text-slate-400"></i>
-          <span>SUD Blueprint</span>
+          <span>TUD Blueprint</span>
           {% if sud_doc %}
           <span id="tab-sud-version" class="text-[9px] px-1.5 py-0.2 rounded-full bg-slate-200/70 text-slate-700 font-mono font-bold">v{{ sud_doc.version }}.0</span>
           {% endif %}
@@ -240,7 +253,7 @@
 
         <button onclick="switchTab('sopTab')" id="tab-sopTab" class="tab-btn py-1.5 px-3.5 rounded-lg font-medium text-xs text-slate-600 hover:text-slate-900 flex items-center space-x-1.5 transition-all">
           <i class="fa-solid fa-clipboard-list text-slate-400"></i>
-          <span>Enriched SOP</span>
+          <span>Technical SOP</span>
           {% if sop_doc %}
           <span id="tab-sop-version" class="text-[9px] px-1.5 py-0.2 rounded-full bg-slate-200/70 text-slate-700 font-mono font-bold">v{{ sop_doc.version }}.0</span>
           {% endif %}
@@ -280,23 +293,39 @@
             <span id="transcriptVersionBadge" class="px-2.5 py-0.5 rounded-full bg-brand-600 text-white text-xs font-mono font-bold shadow-xs">v{{ transcript_doc.version }}.0</span>
           </div>
 
-          <!-- Ask AI Copilot Button (Apple Intelligence) -->
+          {% if not perms or perms.can_generate_sop %}
+          <!-- Direct Generate Technical SOP from Transcript -->
+          <form action="/sessions/{{ session.id }}/generate-sop" method="POST" class="inline-block" onsubmit="const b=this.querySelector('button'); b.disabled=true; b.innerHTML='<i class=\'fa-solid fa-spinner fa-spin\'></i> <span>Generating Technical SOP...</span>';">
+            <button type="submit" class="px-3.5 py-1.5 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white rounded-xl text-xs font-bold shadow-xs transition-all flex items-center space-x-1.5 active:scale-95">
+              <i class="fa-solid fa-bolt"></i>
+              <span>Generate Technical SOP</span>
+            </button>
+          </form>
+          {% endif %}
+
+          {% if not perms or perms.can_use_copilot %}
+          <!-- Ask AI Copilot Button -->
           <button onclick="openCopilotFor('transcript', {{ transcript_doc.id }}, 'Master Transcript')" class="apple-intelligence-border px-3.5 py-1.5 bg-white/95 hover:bg-white text-slate-800 rounded-xl text-xs font-bold shadow-xs flex items-center space-x-1.5 transition-all hover:scale-105 active:scale-95 group">
             <i class="fa-solid fa-wand-magic-sparkles text-transparent bg-clip-text bg-gradient-to-r from-purple-500 to-brand-500 group-hover:rotate-12 transition-transform"></i>
-            <span>✨ AI Copilot</span>
+            <span>AI Copilot</span>
           </button>
+          {% endif %}
 
+          {% if not perms or perms.can_edit_docs %}
           <!-- Edit Transcript Button -->
           <button onclick="toggleDocEdit('transcript')" id="transcriptEditBtn" class="px-3.5 py-1.5 bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 rounded-xl text-xs font-semibold transition-colors flex items-center space-x-1.5 shadow-xs">
             <i class="fa-solid fa-pen-to-square text-brand-600"></i>
-            <span id="transcriptEditBtnText">Manual Edit</span>
+            <span id="transcriptEditBtnText">Edit</span>
           </button>
+          {% endif %}
 
+          {% if not perms or perms.can_request_approval %}
           <!-- Request SME Approval -->
           <button onclick="openApprovalModal('{{ transcript_doc.id }}', 'TRANSCRIPT')" class="px-3.5 py-1.5 bg-brand-600 hover:bg-brand-700 text-white rounded-xl text-xs font-semibold shadow-xs transition-colors flex items-center space-x-1.5">
             <i class="fa-solid fa-paper-plane"></i>
-            <span class="hidden md:inline">Request SME Approval (SMTP)</span>
+            <span class="hidden md:inline">Request SME Approval</span>
           </button>
+          {% endif %}
 
           <!-- Download Dropdown -->
           <div class="relative inline-block text-left">
@@ -497,21 +526,21 @@
       </div>
     </div>
 
-    <!-- TAB 2: System Understanding Document (SUD) -->
+    <!-- TAB 2: Technical Understanding Document (TUD) -->
     <div id="sudTab" class="tab-content hidden p-6">
-      <!-- Enterprise Application-Level SUD Notice Banner -->
-      <div class="mb-6 p-4 bg-gradient-to-r from-brand-50 to-indigo-50 border border-brand-200/80 rounded-xl flex items-center justify-between">
+      <!-- Workspace-Level TUD Notice Banner -->
+      <div class="mb-6 p-4 bg-gradient-to-r from-brand-50 to-indigo-50 border border-brand-200/80 rounded-xl flex flex-wrap items-center justify-between gap-3">
         <div class="flex items-center space-x-3">
           <div class="w-10 h-10 rounded-xl bg-white border border-brand-200 flex items-center justify-center text-brand-600 shadow-xs">
             <i class="fa-solid fa-layer-group text-base"></i>
           </div>
           <div>
-            <h4 class="text-xs font-bold text-slate-800">Enterprise System Understanding Document (Application Level)</h4>
-            <p class="text-[11px] text-slate-500">Synthesize architecture across multiple KT sessions into the master SUD at the application level.</p>
+            <h4 class="text-xs font-bold text-slate-800">Workspace Technical Understanding Document (TUD)</h4>
+            <p class="text-[11px] text-slate-500">Pick relevant topics across sessions in this Workspace to synthesize the master TUD.</p>
           </div>
         </div>
         <a href="/applications/{{ session.application_id }}?tab=sud" class="px-4 py-2 bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold rounded-xl shadow-xs transition-colors flex items-center space-x-1.5 whitespace-nowrap">
-          <span>Open Application SUD Dashboard</span>
+          <span>Open Workspace TUD</span>
           <i class="fa-solid fa-arrow-right text-[10px]"></i>
         </a>
       </div>
@@ -521,27 +550,32 @@
         <!-- Document Toolbar -->
         <div class="flex flex-wrap items-center justify-between gap-4 bg-slate-50/80 p-4 rounded-2xl border border-slate-200/80">
           <div class="flex items-center space-x-3">
-            <span class="text-xs font-bold text-slate-800 uppercase tracking-wider">SUD Version:</span>
+            <span class="text-xs font-bold text-slate-800 uppercase tracking-wider">TUD Version:</span>
             <span id="sudVersionBadge" class="px-2.5 py-0.5 rounded-full bg-brand-600 text-white text-xs font-mono font-bold shadow-xs">v{{ sud_doc.version }}.0</span>
             <span class="text-xs text-slate-500">Updated: {{ sud_doc.updated_at.strftime('%Y-%m-%d %H:%M') if sud_doc.updated_at else '' }}</span>
           </div>
 
           <div class="flex flex-wrap items-center gap-2">
-            <!-- Ask AI Copilot Button (Apple Intelligence) -->
-            <button onclick="openCopilotFor('sud', {{ sud_doc.id }}, 'System Understanding Document')" class="apple-intelligence-border px-3.5 py-1.5 bg-white/95 hover:bg-white text-slate-800 rounded-xl text-xs font-bold shadow-xs flex items-center space-x-1.5 transition-all hover:scale-105 active:scale-95 group">
+            {% if not perms or perms.can_use_copilot %}
+            <button onclick="openCopilotFor('sud', {{ sud_doc.id }}, 'Technical Understanding Document')" class="apple-intelligence-border px-3.5 py-1.5 bg-white/95 hover:bg-white text-slate-800 rounded-xl text-xs font-bold shadow-xs flex items-center space-x-1.5 transition-all hover:scale-105 active:scale-95 group">
               <i class="fa-solid fa-wand-magic-sparkles text-transparent bg-clip-text bg-gradient-to-r from-purple-500 to-brand-500 group-hover:rotate-12 transition-transform"></i>
-              <span>✨ AI Copilot</span>
+              <span>AI Copilot</span>
             </button>
+            {% endif %}
 
+            {% if not perms or perms.can_edit_docs %}
             <button onclick="toggleDocEdit('sud')" id="sudEditBtn" class="px-3.5 py-1.5 bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 rounded-xl text-xs font-semibold transition-colors flex items-center space-x-1.5 shadow-xs">
               <i class="fa-solid fa-pen-to-square text-brand-600"></i>
-              <span id="sudEditBtnText">Manual Edit</span>
+              <span id="sudEditBtnText">Edit</span>
             </button>
+            {% endif %}
 
+            {% if not perms or perms.can_request_approval %}
             <button onclick="openApprovalModal('{{ sud_doc.id }}', 'SUD')" class="px-3.5 py-1.5 bg-brand-600 hover:bg-brand-700 text-white rounded-xl text-xs font-semibold shadow-xs transition-colors flex items-center space-x-1.5">
               <i class="fa-solid fa-paper-plane"></i>
-              <span>Request SME Approval (SMTP)</span>
+              <span>Request SME Approval</span>
             </button>
+            {% endif %}
 
             <!-- Download Dropdown -->
             <div class="relative inline-block text-left">
@@ -656,21 +690,35 @@
           </div>
 
           <div class="flex flex-wrap items-center gap-2">
-            <!-- Ask AI Copilot Button (Apple Intelligence) -->
-            <button onclick="openCopilotFor('sop', {{ sop_doc.id }}, 'Standard Operating Procedure')" class="apple-intelligence-border px-3.5 py-1.5 bg-white/95 hover:bg-white text-slate-800 rounded-xl text-xs font-bold shadow-xs flex items-center space-x-1.5 transition-all hover:scale-105 active:scale-95 group">
-              <i class="fa-solid fa-wand-magic-sparkles text-transparent bg-clip-text bg-gradient-to-r from-purple-500 to-brand-500 group-hover:rotate-12 transition-transform"></i>
-              <span>✨ AI Copilot</span>
-            </button>
+            {% if not perms or perms.can_generate_sop %}
+            <form action="/sessions/{{ session.id }}/generate-sop" method="POST" class="inline-block" onsubmit="const b=this.querySelector('button'); b.disabled=true; b.innerHTML='<i class=\'fa-solid fa-spinner fa-spin\'></i> <span>Regenerating...</span>';">
+              <button type="submit" class="px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded-xl text-xs font-semibold transition-colors flex items-center space-x-1.5">
+                <i class="fa-solid fa-arrows-rotate"></i>
+                <span>Regenerate SOP</span>
+              </button>
+            </form>
+            {% endif %}
 
+            {% if not perms or perms.can_use_copilot %}
+            <button onclick="openCopilotFor('sop', {{ sop_doc.id }}, 'Technical Standard Operating Procedure')" class="apple-intelligence-border px-3.5 py-1.5 bg-white/95 hover:bg-white text-slate-800 rounded-xl text-xs font-bold shadow-xs flex items-center space-x-1.5 transition-all hover:scale-105 active:scale-95 group">
+              <i class="fa-solid fa-wand-magic-sparkles text-transparent bg-clip-text bg-gradient-to-r from-purple-500 to-brand-500 group-hover:rotate-12 transition-transform"></i>
+              <span>AI Copilot</span>
+            </button>
+            {% endif %}
+
+            {% if not perms or perms.can_edit_docs %}
             <button onclick="toggleDocEdit('sop')" id="sopEditBtn" class="px-3.5 py-1.5 bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 rounded-xl text-xs font-semibold transition-colors flex items-center space-x-1.5 shadow-xs">
               <i class="fa-solid fa-pen-to-square text-brand-600"></i>
-              <span id="sopEditBtnText">Manual Edit</span>
+              <span id="sopEditBtnText">Edit</span>
             </button>
+            {% endif %}
 
+            {% if not perms or perms.can_request_approval %}
             <button onclick="openApprovalModal('{{ sop_doc.id }}', 'SOP')" class="px-3.5 py-1.5 bg-brand-600 hover:bg-brand-700 text-white rounded-xl text-xs font-semibold shadow-xs transition-colors flex items-center space-x-1.5">
               <i class="fa-solid fa-paper-plane"></i>
-              <span>Request SME Approval (SMTP)</span>
+              <span>Request SME Approval</span>
             </button>
+            {% endif %}
 
             <!-- Download Dropdown -->
             <div class="relative inline-block text-left">
@@ -765,14 +813,18 @@
         </div>
         <h4 class="text-lg font-bold text-slate-800">Generate Technical SOP Runbook</h4>
         <p class="text-xs text-slate-500 max-w-md mx-auto mt-2 mb-6 leading-relaxed">
-          Synthesize an in-depth, production-ready operational runbook from this session's video transcript and visual keyframes, complete with verification checks, CLI commands, and rollback procedures.
+          Synthesize a deeply technical, production-ready Standard Operating Procedure (SOP) directly from this session's transcript and screenshots, complete with CLI/code commands, verification assertions, Mermaid flowcharts, and rollback steps.
         </p>
-        <form action="/sessions/{{ session.id }}/generate-sop" method="POST" onsubmit="this.querySelector('button').disabled=true; this.querySelector('button').innerHTML='<i class=\'fa-solid fa-spinner fa-spin mr-2\'></i> Synthesizing Operational Runbook...';">
+        {% if not perms or perms.can_generate_sop %}
+        <form action="/sessions/{{ session.id }}/generate-sop" method="POST" onsubmit="this.querySelector('button').disabled=true; this.querySelector('button').innerHTML='<i class=\'fa-solid fa-spinner fa-spin mr-2\'></i> Synthesizing Technical SOP...';">
           <button type="submit" class="px-6 py-3 bg-brand-600 hover:bg-brand-700 text-white rounded-xl text-xs font-bold shadow-md hover:shadow-lg transition-all flex items-center justify-center space-x-2 mx-auto">
             <i class="fa-solid fa-wand-magic-sparkles"></i>
-            <span>Generate Technical SOP Runbook</span>
+            <span>Generate Technical SOP from Transcript</span>
           </button>
         </form>
+        {% else %}
+        <div class="text-xs text-amber-700 font-semibold">Read-Only access: ask an SRE, SME, or Lead to generate this SOP.</div>
+        {% endif %}
       </div>
       {% endif %}
     </div>
@@ -863,6 +915,77 @@
     <img id="imageModalSrc" src="" alt="Zoomed Screenshot" class="w-full max-h-[80vh] object-contain rounded-lg">
   </div>
 </div>
+
+{% if not perms or perms.can_create_session %}
+<!-- Modal: Upload / Change Session Video (4 Ingestion Sources) -->
+<div id="uploadSessionMediaModal" class="hidden fixed inset-0 z-50 overflow-y-auto bg-slate-900/40 backdrop-blur-md flex items-center justify-center p-4">
+  <div class="glass-card-elevated max-w-xl w-full p-6 sm:p-8 shadow-apple-floating border border-white/80 animate-in fade-in duration-200">
+    <div class="flex justify-between items-center mb-5 pb-3 border-b border-slate-200/60">
+      <div>
+        <h3 class="text-lg font-bold text-slate-900">Upload / Update Session Video</h3>
+        <p class="text-xs text-slate-500 mt-0.5">Choose how to ingest the video or audio recording for <strong>{{ session.name }}</strong></p>
+      </div>
+      <button type="button" onclick="document.getElementById('uploadSessionMediaModal').classList.add('hidden')" class="text-slate-400 hover:text-slate-600 p-1">
+        <i class="fa-solid fa-xmark text-lg"></i>
+      </button>
+    </div>
+
+    <form action="/sessions/{{ session.id }}/upload-media" method="POST" enctype="multipart/form-data" class="space-y-4">
+      <div>
+        <label class="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-2">Recording Source *</label>
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-4">
+          <label class="cursor-pointer">
+            <input type="radio" name="source_type" value="manual_upload" checked class="peer sr-only" onchange="toggleSessionMediaSource('manual_upload')">
+            <div class="p-2.5 text-center rounded-xl border border-slate-200 bg-slate-50 peer-checked:border-brand-600 peer-checked:bg-brand-50 peer-checked:text-brand-700 transition-all text-xs font-medium">
+              <i class="fa-solid fa-file-arrow-up block text-base mb-1"></i>
+              <span>File Upload</span>
+            </div>
+          </label>
+          <label class="cursor-pointer">
+            <input type="radio" name="source_type" value="gdrive" class="peer sr-only" onchange="toggleSessionMediaSource('gdrive')">
+            <div class="p-2.5 text-center rounded-xl border border-slate-200 bg-slate-50 peer-checked:border-brand-600 peer-checked:bg-brand-50 peer-checked:text-brand-700 transition-all text-xs font-medium">
+              <i class="fa-brands fa-google-drive block text-base mb-1"></i>
+              <span>Google Drive</span>
+            </div>
+          </label>
+          <label class="cursor-pointer">
+            <input type="radio" name="source_type" value="sharepoint" class="peer sr-only" onchange="toggleSessionMediaSource('sharepoint')">
+            <div class="p-2.5 text-center rounded-xl border border-slate-200 bg-slate-50 peer-checked:border-brand-600 peer-checked:bg-brand-50 peer-checked:text-brand-700 transition-all text-xs font-medium">
+              <i class="fa-brands fa-microsoft block text-base mb-1"></i>
+              <span>SharePoint</span>
+            </div>
+          </label>
+          <label class="cursor-pointer">
+            <input type="radio" name="source_type" value="url" class="peer sr-only" onchange="toggleSessionMediaSource('url')">
+            <div class="p-2.5 text-center rounded-xl border border-slate-200 bg-slate-50 peer-checked:border-brand-600 peer-checked:bg-brand-50 peer-checked:text-brand-700 transition-all text-xs font-medium">
+              <i class="fa-solid fa-link block text-base mb-1"></i>
+              <span>Video URL</span>
+            </div>
+          </label>
+        </div>
+
+        <div id="sessFileContainer" class="p-4 border-2 border-dashed border-slate-200 rounded-xl bg-slate-50 text-center">
+          <i class="fa-solid fa-cloud-arrow-up text-2xl text-slate-400 mb-2"></i>
+          <p class="text-xs text-slate-600 mb-2">Select video or audio file (MP4, MKV, WebM, MP3, WAV, M4A)</p>
+          <input type="file" name="media_file" accept="video/*,audio/*" class="text-xs text-slate-500 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-brand-50 file:text-brand-700 hover:file:bg-brand-100">
+        </div>
+
+        <div id="sessUrlContainer" class="hidden">
+          <label id="sessUrlLabel" class="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">Link / URL *</label>
+          <input type="url" id="sessUrlInput" name="source_url" placeholder="https://..."
+            class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:ring-2 focus:ring-brand-500 focus:bg-white focus:outline-none">
+          <p id="sessUrlHint" class="text-[11px] text-slate-500 mt-1">Paste the shared video link to download automatically.</p>
+        </div>
+      </div>
+
+      <div class="flex justify-end space-x-3 pt-3 border-t border-slate-100">
+        <button type="button" onclick="document.getElementById('uploadSessionMediaModal').classList.add('hidden')" class="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-xl">Cancel</button>
+        <button type="submit" class="px-5 py-2 bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold rounded-xl shadow-md">Upload &amp; Save Video</button>
+      </div>
+    </form>
+  </div>
+</div>
+{% endif %}
 {% endblock %}
 
 {% block extra_scripts %}
@@ -917,12 +1040,42 @@
     }
   }
 
+  function toggleSessionMediaSource(sourceType) {
+    const fc = document.getElementById('sessFileContainer');
+    const uc = document.getElementById('sessUrlContainer');
+    const lbl = document.getElementById('sessUrlLabel');
+    const inp = document.getElementById('sessUrlInput');
+    const hint = document.getElementById('sessUrlHint');
+    if (!fc || !uc) return;
+    if (sourceType === 'manual_upload') {
+      fc.classList.remove('hidden');
+      uc.classList.add('hidden');
+      if (inp) inp.removeAttribute('required');
+    } else {
+      fc.classList.add('hidden');
+      uc.classList.remove('hidden');
+      if (inp) inp.setAttribute('required', 'required');
+      if (sourceType === 'gdrive') {
+        if (lbl) lbl.textContent = 'Google Drive Share Link *';
+        if (inp) inp.placeholder = 'https://drive.google.com/file/d/.../view';
+        if (hint) hint.textContent = 'Ensure sharing is set to "Anyone with the link can view".';
+      } else if (sourceType === 'sharepoint') {
+        if (lbl) lbl.textContent = 'SharePoint / OneDrive Link *';
+        if (inp) inp.placeholder = 'https://mycompany.sharepoint.com/...';
+        if (hint) hint.textContent = 'SharePoint direct or organization view link.';
+      } else {
+        if (lbl) lbl.textContent = 'External Video URL *';
+        if (inp) inp.placeholder = 'https://www.youtube.com/watch?v=... or direct MP4 URL';
+        if (hint) hint.textContent = 'Supports YouTube, Vimeo, Loom, or direct MP4 links.';
+      }
+    }
+  }
+
   // Tab Switching
   function switchTab(tabId) {
     document.querySelectorAll('.tab-content').forEach(el => el.classList.add('hidden'));
     document.querySelectorAll('.tab-btn').forEach(btn => {
-      btn.classList.remove('border-brand-600', 'text-brand-600', 'font-bold');
-      btn.classList.add('border-transparent', 'text-slate-500', 'font-medium');
+      btn.className = "tab-btn py-1.5 px-3.5 rounded-lg font-medium text-xs text-slate-600 hover:text-slate-900 flex items-center space-x-1.5 transition-all";
     });
 
     const activeContent = document.getElementById(tabId);
@@ -930,196 +1083,18 @@
 
     const activeBtn = document.getElementById('tab-' + tabId);
     if (activeBtn) {
-      activeBtn.classList.remove('border-transparent', 'text-slate-500', 'font-medium');
-      activeBtn.classList.add('border-brand-600', 'text-brand-600', 'font-bold');
+      activeBtn.className = "tab-btn py-1.5 px-3.5 rounded-lg font-bold text-xs text-brand-700 bg-white shadow-xs flex items-center space-x-1.5 transition-all";
     }
 
-    // Re-render mermaid diagrams if SUD or SOP tab opened
-    if (tabId === 'sudTab' || tabId === 'sopTab') {
-      setTimeout(() => {
-        renderMermaidDiagrams();
-      }, 50);
-    }
+    // Re-render mermaid diagrams when visible tab opens
+    requestAnimationFrame(() => renderMermaidDiagrams());
   }
 
-  // Client-side sanitizer for Mermaid diagrams to ensure clean, error-free rendering
-  function cleanMermaidLabelClient(text) {
-    if (!text) return '""';
-    let t = text.trim();
-    if ((t.startsWith('"') && t.endsWith('"')) || (t.startsWith("'") && t.endsWith("'"))) {
-      t = t.slice(1, -1).trim();
-    }
-    const clean = t.replace(/"/g, "'");
-    return `"${clean}"`;
-  }
-
-  function sanitizeMermaidClient(code) {
-    if (!code) return '';
-    const lines = code.trim().split('\n');
-    const filtered = lines.filter(l => !l.trim().startsWith('```'));
-    if (!filtered.length) return '';
-
-    // Handle YAML frontmatter (--- ... ---)
-    const frontmatterLines = [];
-    const contentLines = [];
-    let inFm = false;
-
-    for (let i = 0; i < filtered.length; i++) {
-      const trimmed = filtered[i].trim();
-      if (i === 0 && trimmed === '---') {
-        inFm = true;
-        frontmatterLines.push(filtered[i]);
-        continue;
-      }
-      if (inFm) {
-        frontmatterLines.push(filtered[i]);
-        if (trimmed === '---') inFm = false;
-        continue;
-      }
-      contentLines.push(filtered[i]);
-    }
-
-    if (inFm) {
-      contentLines.unshift(...frontmatterLines);
-      frontmatterLines.length = 0;
-    }
-
-    const firstLine = contentLines.find(l => l.trim() && !l.trim().startsWith('%%'))?.trim() || '';
-    const knownHeaders = ["graph", "flowchart", "sequenceDiagram", "classDiagram", "stateDiagram", "stateDiagram-v2", "erDiagram", "gantt", "pie", "gitGraph"];
-    const isGraph = firstLine.startsWith('graph') || firstLine.startsWith('flowchart');
-    const isSequence = firstLine.startsWith('sequenceDiagram');
-
-    if (!knownHeaders.some(h => firstLine.startsWith(h))) {
-      contentLines.unshift('flowchart TD');
-    }
-
-    const sanitized = [];
-    let seenHeader = false;
-
-    for (let line of contentLines) {
-      const trimmed = line.trim();
-      if (!trimmed || trimmed.startsWith('%%')) {
-        sanitized.push(line);
-        continue;
-      }
-      if (knownHeaders.some(h => trimmed.startsWith(h))) {
-        if (seenHeader) continue;
-        seenHeader = true;
-        if (trimmed.startsWith('graph') || trimmed.startsWith('flowchart')) {
-          const parts = trimmed.split(/\s+/);
-          if (parts.length === 1) {
-            sanitized.push(parts[0] + ' TD');
-            continue;
-          }
-        }
-        sanitized.push(line);
-        continue;
-      }
-
-      if (isGraph) {
-        let pl = line;
-        // Fix node IDs with spaces: "Amazon EKS[...]" -> "Amazon_EKS[...]"
-        pl = pl.replace(/^(\s*)([A-Za-z0-9_ -]+)(\[|\(|\{\{)(.+)$/, (m, indent, nid, br, rest) => {
-          const cleanId = nid.trim().replace(/[\s\-\.]+/g, '_');
-          return `${indent}${cleanId}${br}${rest}`;
-        });
-
-        // Convert illegal single arrow in flowchart: A -> B to A --> B
-        pl = pl.replace(/(\s+)->(\s+)/g, '$1-->$2');
-
-        // Multi-bracket shapes (stadium, cylinder, subroutine, hexagon, circle)
-        pl = pl.replace(/([A-Za-z0-9_]+)\(\(\((.*?)\)\)\)/g, (m, nid, t) => `${nid}((({cleanMermaidLabelClient(t)})))`);
-        pl = pl.replace(/([A-Za-z0-9_]+)\(\((.*?)\)\)/g, (m, nid, t) => `${nid}((${cleanMermaidLabelClient(t)}))`);
-        pl = pl.replace(/([A-Za-z0-9_]+)\(\[(.*?)\]\)/g, (m, nid, t) => `${nid}([${cleanMermaidLabelClient(t)}])`);
-        pl = pl.replace(/([A-Za-z0-9_]+)\[\((.*?)\)\]/g, (m, nid, t) => `${nid}[(${cleanMermaidLabelClient(t)})]`);
-        pl = pl.replace(/([A-Za-z0-9_]+)\[\[(.*?)\]\]/g, (m, nid, t) => `${nid}[[${cleanMermaidLabelClient(t)}]]`);
-        pl = pl.replace(/([A-Za-z0-9_]+)\{\{(.*?)\}\}/g, (m, nid, t) => nid + '{\x7b ' + cleanMermaidLabelClient(t) + ' \x7d}');
-
-        // Rectangle: NodeId[Text] (ensure not [( or [[)
-        pl = pl.replace(/([A-Za-z0-9_]+)\[(?!\(|\[)([^\]\n]+)\]/g, (m, nid, text) => {
-          return `${nid}[${cleanMermaidLabelClient(text)}]`;
-        });
-
-        // Round: NodeId(Text) (only if not preceded by ( or [)
-        pl = pl.replace(/(?<![\(\[])([A-Za-z0-9_]+)\((?!\(|\[)([^\(\)\[\]\n]+)\)/g, (m, nid, text) => {
-          return `${nid}(${cleanMermaidLabelClient(text)})`;
-        });
-
-        // Auto-quote edge labels: -->|Label|
-        pl = pl.replace(/(--+>|==+>|-\.+->|---+)\|([^|\n]+)\|/g, (m, arrow, text) => {
-          return `${arrow}|${cleanMermaidLabelClient(text)}|`;
-        });
-
-        sanitized.push(pl.replace(/;+$/, ''));
-      } else if (isSequence) {
-        let pl = line;
-        const mPart = pl.match(/^(\s*participant\s+)([A-Za-z0-9_]+)(\s+as\s+.+)?$/);
-        if (!mPart && pl.trim().startsWith("participant ")) {
-          const parts = pl.trim().split(/\s+/, 2);
-          if (parts.length >= 2 && !pl.includes(" as ")) {
-            const alias = parts[1].replace(/[^A-Za-z0-9_]/g, '_');
-            pl = `    participant ${alias} as ${cleanMermaidLabelClient(parts[1])}`;
-          }
-        }
-        sanitized.push(pl);
-      } else {
-        sanitized.push(line);
-      }
-    }
-
-    const result = [];
-    if (frontmatterLines.length) result.push(...frontmatterLines);
-    result.push(...sanitized);
-    return result.join('\n');
-  }
-
-  let mermaidRenderCounter = 0;
   async function renderMermaidDiagrams() {
-    const blocks = document.querySelectorAll('pre code.language-mermaid');
-    for (const block of blocks) {
-      const parent = block.parentElement;
-      const rawCode = block.textContent.trim();
-      const sanitizedCode = sanitizeMermaidClient(rawCode);
-
-      const container = document.createElement('div');
-      container.className = 'mermaid-container my-6 flex justify-center bg-white p-5 rounded-xl border border-slate-200 shadow-sm overflow-x-auto';
-      parent.replaceWith(container);
-
-      const diagramId = 'mermaid-render-' + (++mermaidRenderCounter) + '-' + Math.floor(Math.random() * 10000);
-      let renderedSvg = null;
-
-      try {
-        if (typeof mermaid.parse === 'function') {
-          await mermaid.parse(sanitizedCode);
-        }
-        const res = await mermaid.render(diagramId, sanitizedCode);
-        const svg = res && res.svg ? res.svg : '';
-        if (!svg || svg.includes('Syntax error') || svg.includes('class="error-icon"') || svg.includes('error-text')) {
-          throw new Error('Mermaid syntax error detected');
-        }
-        renderedSvg = svg;
-      } catch (err) {
-        console.warn("Mermaid rendering fallback for block:", err);
-        const strayErr = document.getElementById('d' + diagramId);
-        if (strayErr) strayErr.remove();
-        document.querySelectorAll('svg[id^="dmermaid"]').forEach(el => el.remove());
-      }
-
-      if (renderedSvg) {
-        container.innerHTML = renderedSvg;
-      } else {
-        container.className = 'my-6 rounded-xl border border-slate-200 bg-slate-50 p-4 shadow-sm';
-        container.innerHTML = `
-          <div class="flex items-center justify-between mb-2">
-            <span class="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700">
-              <i class="fa-solid fa-diagram-project text-brand-600"></i>
-              <span>Architecture &amp; Component Workflow Diagram</span>
-            </span>
-            <span class="text-[11px] text-slate-400 font-mono bg-white px-2 py-0.5 rounded border border-slate-200">Mermaid Preview</span>
-          </div>
-          <pre class="bg-white p-3 rounded-lg border border-slate-200 text-xs font-mono text-slate-700 overflow-x-auto"><code>${sanitizedCode.replace(/</g, '&lt;').replace(/>/g, '&gt;')}</code></pre>
-        `;
-      }
+    if (typeof window.renderMermaidInRoot === 'function') {
+      await window.renderMermaidInRoot('#transcriptMarkdownRendered');
+      await window.renderMermaidInRoot('#sudMarkdownRendered');
+      await window.renderMermaidInRoot('#sopMarkdownRendered');
     }
   }
 
@@ -1163,6 +1138,11 @@
 
   document.addEventListener('DOMContentLoaded', () => {
     renderMarkdownDocs();
+    const urlParams = new URLSearchParams(window.location.search);
+    const activeTabParam = urlParams.get('tab');
+    if (activeTabParam && document.getElementById(activeTabParam)) {
+      switchTab(activeTabParam);
+    }
     {% if session.status == 'processing' %}
     showProgressMonitor();
     startProgressPolling({{ session.id }});
@@ -1822,6 +1802,7 @@
   }
 </script>
 
+{% if not perms or perms.can_use_copilot %}
 <!-- Floating Apple Intelligence Copilot Action Pill -->
 <div class="fixed bottom-6 right-6 z-40">
   <button onclick="openCopilotAuto()" type="button" class="apple-intelligence-border px-4 py-3 bg-white/95 hover:bg-white text-slate-800 rounded-full shadow-apple-floating flex items-center space-x-2.5 transition-all hover:scale-105 active:scale-95 group">
@@ -1945,4 +1926,5 @@
     </div>
   </div>
 </div>
+{% endif %}
 {% endblock %}

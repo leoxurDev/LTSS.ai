@@ -141,25 +141,8 @@
           {% endif %}
         </div>
       </div>
-      <p class="text-xs text-slate-500">Automatically dispatches approval requests to SMEs whenever SUD/SOP is modified
-      </p>
-    </div>
-</div>
-<div>
-  {% if settings.smtp_user.has_value %}
-  <span
-    class="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
-    <i class="fa-solid fa-circle-check mr-1.5 text-[10px]"></i> SMTP Configured
-  </span>
-  {% else %}
-  <span class="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-slate-100 text-slate-600">
-    Optional / Unconfigured
-  </span>
-  {% endif %}
-</div>
-</div>
 
-<div class="p-6 space-y-5">
+      <div class="p-6 space-y-5">
   <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
     <div class="sm:col-span-2">
       <label class="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">SMTP Host *</label>
@@ -260,6 +243,98 @@
   </button>
 </div>
 </form>
+
+<!-- SECTION 3: Team & Role Access Management (Lead, SRE, SME, Read-Only) -->
+{% if perms and perms.can_manage_users %}
+<div class="glass-card overflow-hidden border border-white/80 shadow-apple-glass">
+  <div class="p-6 border-b border-white/60 bg-white/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+    <div class="flex items-center space-x-3.5">
+      <div class="w-10 h-10 rounded-2xl bg-gradient-to-tr from-emerald-500 to-teal-600 text-white flex items-center justify-center text-lg shadow-md">
+        <i class="fa-solid fa-users-gear"></i>
+      </div>
+      <div>
+        <h2 class="text-base font-bold text-slate-900">Team &amp; Role Access Management</h2>
+        <p class="text-xs text-slate-500">Manage access for Tech Leads, SREs, SMEs, and Read-Only Users</p>
+      </div>
+    </div>
+  </div>
+
+  <div class="p-6 space-y-6">
+    <!-- Add / Update User Form -->
+    <form action="/settings/users/create" method="POST" class="grid grid-cols-1 sm:grid-cols-5 gap-3 bg-slate-50/80 p-4 rounded-2xl border border-slate-200/80 items-end">
+      <div>
+        <label class="block text-[10px] font-bold text-slate-600 uppercase mb-1">Username *</label>
+        <input type="text" name="username" required placeholder="e.g. john.sre" class="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs">
+      </div>
+      <div>
+        <label class="block text-[10px] font-bold text-slate-600 uppercase mb-1">Full Name *</label>
+        <input type="text" name="full_name" required placeholder="e.g. John Doe" class="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs">
+      </div>
+      <div>
+        <label class="block text-[10px] font-bold text-slate-600 uppercase mb-1">Password *</label>
+        <input type="password" name="password" required placeholder="••••••••" class="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs">
+      </div>
+      <div>
+        <label class="block text-[10px] font-bold text-slate-600 uppercase mb-1">Role *</label>
+        <select name="role" class="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold">
+          <option value="lead">Tech Lead (Full Access)</option>
+          <option value="sre">SRE (Runbooks &amp; Docs)</option>
+          <option value="sme">SME (Review &amp; Approve)</option>
+          <option value="readonly">Read-Only User (View &amp; Download)</option>
+          <option value="admin">Administrator</option>
+        </select>
+      </div>
+      <div>
+        <button type="submit" class="w-full py-2 px-3 bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold rounded-xl shadow-xs">
+          <i class="fa-solid fa-user-plus mr-1"></i> Add User
+        </button>
+      </div>
+    </form>
+
+    <!-- Users Table -->
+    {% if users %}
+    <div class="overflow-x-auto">
+      <table class="w-full text-left border-collapse text-xs">
+        <thead>
+          <tr class="border-b border-slate-200 text-[11px] font-bold text-slate-500 uppercase">
+            <th class="py-2.5 px-3">User</th>
+            <th class="py-2.5 px-3">Username</th>
+            <th class="py-2.5 px-3">Assigned Role</th>
+            <th class="py-2.5 px-3 text-right">Actions</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-100">
+          {% for u in users %}
+          <tr>
+            <td class="py-2.5 px-3 font-semibold text-slate-800">{{ u.full_name or u.username }}</td>
+            <td class="py-2.5 px-3 font-mono text-slate-500">{{ u.username }}</td>
+            <td class="py-2.5 px-3">
+              <form action="/settings/users/{{ u.id }}/role" method="POST" class="inline-flex items-center space-x-2">
+                <select name="role" onchange="this.form.submit()" class="px-2.5 py-1 bg-white border border-slate-200 rounded-lg text-xs font-semibold">
+                  {% for r in valid_roles %}
+                  <option value="{{ r }}" {% if u.role == r %}selected{% endif %}>{{ ROLE_LABELS.get(r, r) }}</option>
+                  {% endfor %}
+                </select>
+              </form>
+            </td>
+            <td class="py-2.5 px-3 text-right">
+              {% if u.username != 'admin' and u.id != user.id %}
+              <form action="/settings/users/{{ u.id }}/delete" method="POST" class="inline-block" onsubmit="return confirm('Remove user {{ u.username }}?');">
+                <button type="submit" class="text-slate-400 hover:text-rose-600 p-1"><i class="fa-regular fa-trash-can"></i></button>
+              </form>
+              {% else %}
+              <span class="text-[10px] text-slate-400">Protected</span>
+              {% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% endif %}
+  </div>
+</div>
+{% endif %}
 </div>
 
 <!-- Modal: Test SMTP Email -->

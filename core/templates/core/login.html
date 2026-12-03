@@ -1,0 +1,54 @@
+{% extends "core/base.html" %}
+{% block title %}Sign In — LTSS.ai{% endblock %}
+
+{% block content %}
+<div class="d-flex align-items-center justify-content-center" style="min-height: calc(100vh - 130px);">
+  <div class="glass-panel w-100" style="max-width: 420px;">
+    <div class="text-center mb-4">
+      <div class="d-inline-flex align-items-center justify-content-center rounded-4 text-white mb-3"
+           style="width: 52px; height: 52px; background: var(--accent-grad); box-shadow: 0 10px 26px -6px rgba(79,70,229,0.5);">
+        <i data-lucide="layers" style="width: 24px; height: 24px;"></i>
+      </div>
+      <h1 class="fw-bold mb-1" style="font-size: var(--font-title);">LTSS.ai</h1>
+      <p class="text-muted-adaptive mb-0" style="font-size: 0.85rem;">Sign in to access Workspaces, SOPs &amp; TUDs</p>
+    </div>
+
+    {% if not has_superuser %}
+    <div class="alert alert-info glass-pill border-0 px-3 py-2 mb-3 text-center" style="font-size: 0.8rem;">
+      No superuser configured yet.
+      <a href="/setup-superuser/" class="fw-bold text-decoration-underline ms-1">Initialize Superuser</a>
+    </div>
+    {% endif %}
+
+    {% if error %}
+    <div class="alert alert-danger py-2 px-3 rounded-3 mb-3" style="font-size: 0.82rem;">
+      {{ error }}
+    </div>
+    {% endif %}
+
+    <form method="post" action="/login/" class="d-grid gap-3">
+      {% csrf_token %}
+      <input type="hidden" name="next" value="{{ next }}">
+      <div>
+        <label class="form-label small fw-semibold text-secondary-adaptive mb-1">Username</label>
+        <input type="text" name="username" required autofocus autocomplete="username"
+               class="form-control glass-input py-2" placeholder="Enter your username">
+      </div>
+      <div>
+        <label class="form-label small fw-semibold text-secondary-adaptive mb-1">Password</label>
+        <input type="password" name="password" required autocomplete="current-password"
+               class="form-control glass-input py-2" placeholder="Enter your password">
+      </div>
+      <button type="submit" class="btn btn-glass-primary watch-full-btn py-2 mt-1">
+        Sign In
+      </button>
+    </form>
+
+    <div class="text-center mt-4 pt-3 border-top border-secondary border-opacity-10">
+      <a href="/admin/" class="small text-muted-adaptive text-decoration-none">
+        Django Superuser Admin &rarr;
+      </a>
+    </div>
+  </div>
+</div>
+{% endblock %}

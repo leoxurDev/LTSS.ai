@@ -17,6 +17,29 @@ def resolve_image_path(img_src: str) -> Optional[str]:
     if not img_src:
         return None
     cleaned = img_src.split('?')[0].strip()
+    m = re.match(r'^/media/db/(\d+)/?$', cleaned)
+    if m:
+        try:
+            import tempfile
+            from PIL import Image
+            from core.models import CompressedMedia
+            from core.services.media_compression import decompress_media_bytes
+
+            media = CompressedMedia.objects.filter(id=int(m.group(1))).first()
+            if media:
+                ext = os.path.splitext(media.filename)[1].lower() or ".webp"
+                raw_bytes = decompress_media_bytes(media)
+                if ext == ".webp":
+                    png_path = os.path.join(tempfile.gettempdir(), f"ltss_export_media_{media.id}.png")
+                    with Image.open(io.BytesIO(raw_bytes)) as img:
+                        img.convert("RGB").save(png_path, "PNG")
+                    return png_path
+                cache_path = os.path.join(tempfile.gettempdir(), f"ltss_export_media_{media.id}{ext}")
+                with open(cache_path, "wb") as f:
+                    f.write(raw_bytes)
+                return cache_path
+        except Exception:
+            pass
     if cleaned.startswith('/static/'):
         local_path = os.path.join(BASE_DIR, cleaned.lstrip('/'))
         if os.path.exists(local_path):
@@ -24,6 +47,109 @@ def resolve_image_path(img_src: str) -> Optional[str]:
     elif os.path.exists(cleaned):
         return cleaned
     return None
+
+def _extract_inline_images(text: str):
+    """Extract all ![alt](url) tags anywhere in a line and return (cleaned_text, [(alt, url), ...])."""
+    matches = list(re.finditer(r'!\[(.*?)\]\(([^)]+)\)', text or ''))
+    if not matches:
+        return text, []
+    images = [(m.group(1).strip(), m.group(2).strip()) for m in matches]
+    cleaned = re.sub(r'!\[(.*?)\]\(([^)]+)\)', '', text).strip()
+    cleaned = re.sub(
+        r'^(?:[-*>]\s*)*(?:Visual Reference|Screenshot|Figure|Diagram|Frame)\s*:\s*$',
+        '',
+        cleaned,
+        flags=re.IGNORECASE,
+    ).strip()
+    return cleaned, images
+
+
+def _clean_inline_markdown(text: str) -> str:
+    """Normalize inline markdown links, bold markers, and code spans for document export."""
+    cleaned = text or ""
+    cleaned = re.sub(r'\[([^\]]+)\]\(#[^)]+\)', r'\1', cleaned)
+    cleaned = re.sub(r'\[([^\]]+)\]\((https?://[^)]+)\)', r'\1 (\2)', cleaned)
+    cleaned = cleaned.replace("**", "").replace("__", "")
+    cleaned = re.sub(r'`([^`]+)`', r'\1', cleaned)
+    return cleaned.strip()
+
+
+def _infer_mermaid_caption(code_text: str, last_heading: str = "") -> str:
+    """Derive a descriptive caption from the Mermaid diagram type and nearest section heading."""
+    lines = [ln.strip() for ln in (code_text or "").splitlines() if ln.strip()]
+    first_line = lines[0].lower() if lines else ""
+    kind = "Diagram"
+    if first_line.startswith("sequencediagram"):
+        kind = "Sequence Flow"
+    elif first_line.startswith("statediagram"):
+        kind = "State Transition Diagram"
+    elif first_line.startswith("erdiagram"):
+        kind = "Data & Entity Diagram"
+    elif first_line.startswith("classdiagram"):
+        kind = "Structure Diagram"
+    elif first_line.startswith("mindmap"):
+        kind = "Concept Map"
+    elif first_line.startswith("flowchart") or first_line.startswith("graph"):
+        kind = "Concept & Process Flowchart"
+
+    clean_heading = re.sub(r'^#+\s*', '', last_heading or '').strip()
+    clean_heading = re.sub(r'^(?:Chapter|Section|Step|Part)\s+\d+[.:]?\s*', '', clean_heading, flags=re.IGNORECASE).strip()
+    clean_heading = re.sub(r'^\d+(?:\.\d+)*[.):]?\s*', '', clean_heading).strip()
+    clean_heading = _clean_inline_markdown(clean_heading)
+    if clean_heading and len(clean_heading) <= 68:
+        return f"Figure: {clean_heading} ({kind})"
+    return f"Figure: {kind}"
+
+
+def _add_docx_image(doc, alt_text: str, img_url: str, width_inches: float = 5.2):
+    local_path = resolve_image_path(img_url)
+    if not (local_path and os.path.exists(local_path)):
+        return
+    try:
+        p = doc.add_paragraph()
+        p.paragraph_format.space_before = Pt(8)
+        p.paragraph_format.space_after = Pt(2)
+        p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        p.add_run().add_picture(local_path, width=Inches(width_inches))
+        if alt_text:
+            caption_p = doc.add_paragraph()
+            caption_p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            caption_p.paragraph_format.space_after = Pt(8)
+            cap_run = caption_p.add_run(f"Figure: {alt_text}")
+            cap_run.font.name = 'Arial'
+            cap_run.font.size = Pt(8.5)
+            cap_run.font.italic = True
+            cap_run.font.color.rgb = RGBColor(100, 116, 139)
+    except Exception as ie:
+        print(f"Error adding image to docx: {ie}")
+
+
+def _add_pdf_image(pdf, alt_text: str, img_url: str, max_width: float = 155.0):
+    local_path = resolve_image_path(img_url)
+    if not (local_path and os.path.exists(local_path)):
+        return
+    try:
+        from PIL import Image
+        with Image.open(local_path) as im:
+            iw, ih = im.size
+        disp_w = min(max_width, pdf.epw)
+        disp_h = disp_w * (ih / max(iw, 1))
+        if disp_h > 190:
+            disp_w = 190 * (iw / max(ih, 1))
+            disp_h = 190
+        if pdf.get_y() + disp_h + 14 > pdf.h - 15:
+            pdf.add_page()
+        pdf.ln(3)
+        pdf.image(local_path, w=disp_w)
+        pdf.ln(1)
+        if alt_text:
+            pdf.set_font("helvetica", "I", 8)
+            pdf.set_text_color(100, 116, 139)
+            pdf.multi_cell(0, 4, sanitize_pdf_text(f"Figure: {alt_text}"), align="C", new_x='LMARGIN', new_y='NEXT')
+        pdf.ln(2)
+    except Exception as ie:
+        print(f"Error adding image to pdf: {ie}")
+
 
 def set_cell_background(cell, fill_hex):
     tcPr = cell._tc.get_or_add_tcPr()
@@ -71,11 +197,26 @@ def markdown_to_docx(title: str, content_md: str, app_name: str, doc_type: str, 
     # Divider
     doc.add_paragraph().paragraph_format.space_after = Pt(6)
     
+    # Pre-render all Mermaid chart blocks to permanent PNGs
+    mermaid_blocks_raw = [
+        m.group(1).strip()
+        for m in re.finditer(r"```mermaid\s*\n(.*?)```", content_md, re.DOTALL)
+    ]
+    chart_pngs = {}
+    if mermaid_blocks_raw:
+        try:
+            from core.services.chart_renderer import render_mermaid_blocks_batch
+            chart_pngs = render_mermaid_blocks_batch(mermaid_blocks_raw)
+        except Exception as ce:
+            print(f"Chart batch render error (docx): {ce}")
+
     # Parse Markdown lines
     lines = content_md.splitlines()
     i = 0
     in_code_block = False
+    code_lang = ""
     code_lines = []
+    last_heading = ""
     
     while i < len(lines):
         line = lines[i]
@@ -86,16 +227,31 @@ def markdown_to_docx(title: str, content_md: str, app_name: str, doc_type: str, 
             if in_code_block:
                 # End of code block
                 code_text = "\n".join(code_lines)
-                code_p = doc.add_paragraph()
-                code_p.paragraph_format.space_before = Pt(6)
-                code_p.paragraph_format.space_after = Pt(10)
-                code_p.paragraph_format.left_indent = Inches(0.2)
-                code_run = code_p.add_run(code_text)
-                code_run.font.name = 'Consolas'
-                code_run.font.size = Pt(8.5)
-                code_run.font.color.rgb = RGBColor(241, 245, 249)
-                
-                # Dark background for code block
+                if code_lang == "mermaid":
+                    png_path = chart_pngs.get(code_text.strip())
+                    if png_path and os.path.exists(png_path):
+                        try:
+                            p_pic = doc.add_paragraph()
+                            p_pic.alignment = WD_ALIGN_PARAGRAPH.CENTER
+                            p_pic.paragraph_format.space_before = Pt(6)
+                            p_pic.paragraph_format.space_after = Pt(4)
+                            p_pic.add_run().add_picture(png_path, width=Inches(6.2))
+                            cap = doc.add_paragraph()
+                            cap.alignment = WD_ALIGN_PARAGRAPH.CENTER
+                            cap.paragraph_format.space_after = Pt(10)
+                            cr = cap.add_run(_infer_mermaid_caption(code_text, last_heading))
+                            cr.font.italic = True
+                            cr.font.size = Pt(8.5)
+                            cr.font.color.rgb = RGBColor(100, 116, 139)
+                            code_lines = []
+                            code_lang = ""
+                            in_code_block = False
+                            i += 1
+                            continue
+                        except Exception as me:
+                            print(f"Error embedding chart png in docx: {me}")
+
+                # Dark background for non-mermaid code block
                 table = doc.add_table(rows=1, cols=1)
                 table.alignment = WD_TABLE_ALIGNMENT.CENTER
                 cell = table.cell(0, 0)
@@ -104,13 +260,14 @@ def markdown_to_docx(title: str, content_md: str, app_name: str, doc_type: str, 
                 cell.paragraphs[0].runs[0].font.name = 'Consolas'
                 cell.paragraphs[0].runs[0].font.size = Pt(8.5)
                 cell.paragraphs[0].runs[0].font.color.rgb = RGBColor(241, 245, 249)
-                code_p._element.getparent().remove(code_p._element) # replace
                 
                 doc.add_paragraph().paragraph_format.space_after = Pt(4)
                 code_lines = []
+                code_lang = ""
                 in_code_block = False
             else:
                 in_code_block = True
+                code_lang = stripped[3:].strip().lower()
                 code_lines = []
             i += 1
             continue
@@ -131,7 +288,7 @@ def markdown_to_docx(title: str, content_md: str, app_name: str, doc_type: str, 
             data_rows = [r for r in table_lines if not re.match(r'^\|[\s\-:]+\|$', r) and not all(c in '|-: \t' for c in r)]
             
             if data_rows:
-                parsed_rows = [[c.strip() for c in r.strip('|').split('|')] for r in data_rows]
+                parsed_rows = [[_clean_inline_markdown(c.strip()) for c in r.strip('|').split('|')] for r in data_rows]
                 num_cols = max(len(r) for r in parsed_rows)
                 
                 table = doc.add_table(rows=len(parsed_rows), cols=num_cols)
@@ -144,93 +301,100 @@ def markdown_to_docx(title: str, content_md: str, app_name: str, doc_type: str, 
                             cell = table.cell(row_idx, col_idx)
                             cell.text = cell_value
                             if row_idx == 0:
-                                set_cell_background(cell, "F1F5F9")
-                                cell.paragraphs[0].runs[0].font.bold = True
-                                cell.paragraphs[0].runs[0].font.size = Pt(9)
+                                set_cell_background(cell, "EEF2FF")
+                                if cell.paragraphs[0].runs:
+                                    cell.paragraphs[0].runs[0].font.bold = True
+                                    cell.paragraphs[0].runs[0].font.size = Pt(9)
                             else:
                                 if cell.paragraphs[0].runs:
                                     cell.paragraphs[0].runs[0].font.size = Pt(8.5)
                 doc.add_paragraph().paragraph_format.space_after = Pt(8)
             continue
-            
-        # Image handler: ![alt](path)
-        img_match = re.match(r'^!\[(.*?)\]\((.*?)\)$', stripped)
-        if img_match:
-            alt_text = img_match.group(1).strip()
-            img_url = img_match.group(2).strip()
-            local_path = resolve_image_path(img_url)
-            if local_path and os.path.exists(local_path):
-                try:
-                    p = doc.add_paragraph()
-                    p.paragraph_format.space_before = Pt(8)
-                    p.paragraph_format.space_after = Pt(2)
-                    p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-                    run = p.add_run()
-                    run.add_picture(local_path, width=Inches(5.2))
-                    if alt_text:
-                        caption_p = doc.add_paragraph()
-                        caption_p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-                        caption_p.paragraph_format.space_after = Pt(8)
-                        cap_run = caption_p.add_run(f"Figure: {alt_text}")
-                        cap_run.font.name = 'Arial'
-                        cap_run.font.size = Pt(8.5)
-                        cap_run.font.italic = True
-                        cap_run.font.color.rgb = RGBColor(100, 116, 139)
-                except Exception as ie:
-                    print(f"Error adding image to docx: {ie}")
+
+        # Extract standalone OR inline images anywhere on this line
+        line_text, inline_imgs = _extract_inline_images(stripped)
+
+        # Horizontal rules
+        if line_text in ("---", "***", "___"):
+            if line_text:
+                doc.add_paragraph().paragraph_format.space_after = Pt(4)
             i += 1
             continue
 
         # Heading 1
-        if stripped.startswith("# "):
-            h = doc.add_heading(stripped[2:], level=1)
+        if line_text.startswith("# "):
+            last_heading = line_text[2:]
+            h = doc.add_heading(_clean_inline_markdown(line_text[2:]), level=1)
             h.style.font.name = 'Arial'
             h.style.font.size = Pt(16)
             h.style.font.color.rgb = RGBColor(30, 41, 59)
             h.paragraph_format.space_before = Pt(14)
             h.paragraph_format.space_after = Pt(6)
         # Heading 2
-        elif stripped.startswith("## "):
-            h = doc.add_heading(stripped[3:], level=2)
+        elif line_text.startswith("## "):
+            last_heading = line_text[3:]
+            h = doc.add_heading(_clean_inline_markdown(line_text[3:]), level=2)
             h.style.font.name = 'Arial'
             h.style.font.size = Pt(13)
             h.style.font.color.rgb = RGBColor(71, 85, 105)
             h.paragraph_format.space_before = Pt(12)
             h.paragraph_format.space_after = Pt(4)
         # Heading 3
-        elif stripped.startswith("### "):
-            h = doc.add_heading(stripped[4:], level=3)
+        elif line_text.startswith("### "):
+            last_heading = line_text[4:]
+            h = doc.add_heading(_clean_inline_markdown(line_text[4:]), level=3)
             h.style.font.name = 'Arial'
             h.style.font.size = Pt(11)
             h.style.font.color.rgb = RGBColor(99, 102, 241)
             h.paragraph_format.space_before = Pt(10)
             h.paragraph_format.space_after = Pt(3)
+        # Heading 4
+        elif line_text.startswith("#### "):
+            last_heading = line_text[5:]
+            h = doc.add_heading(_clean_inline_markdown(line_text[5:]), level=4)
+            h.style.font.name = 'Arial'
+            h.style.font.size = Pt(10.5)
+            h.style.font.color.rgb = RGBColor(51, 65, 85)
+            h.paragraph_format.space_before = Pt(8)
+            h.paragraph_format.space_after = Pt(2)
+        # Blockquote / Callout
+        elif line_text.startswith(">"):
+            q_text = _clean_inline_markdown(re.sub(r'^(>\s*)+', '', line_text))
+            if q_text:
+                p = doc.add_paragraph()
+                p.paragraph_format.left_indent = Inches(0.25)
+                p.paragraph_format.space_after = Pt(4)
+                run = p.add_run(q_text)
+                run.font.italic = True
+                run.font.size = Pt(9.5)
+                run.font.color.rgb = RGBColor(71, 85, 105)
         # Bullet list
-        elif stripped.startswith("- ") or stripped.startswith("* "):
-            p = doc.add_paragraph(stripped[2:], style='List Bullet')
-            p.paragraph_format.space_after = Pt(3)
-            if p.runs:
-                p.runs[0].font.size = Pt(9.5)
+        elif line_text.startswith("- ") or line_text.startswith("* "):
+            b_text = _clean_inline_markdown(line_text[2:])
+            if b_text:
+                p = doc.add_paragraph(b_text, style='List Bullet')
+                p.paragraph_format.space_after = Pt(3)
+                if p.runs:
+                    p.runs[0].font.size = Pt(9.5)
         # Numbered list
-        elif re.match(r'^\d+\.\s', stripped):
-            item_text = re.sub(r'^\d+\.\s', '', stripped)
-            p = doc.add_paragraph(item_text, style='List Number')
-            p.paragraph_format.space_after = Pt(3)
-            if p.runs:
-                p.runs[0].font.size = Pt(9.5)
-        # Empty line
-        elif not stripped:
-            pass
+        elif re.match(r'^\d+\.\s', line_text):
+            item_text = _clean_inline_markdown(re.sub(r'^\d+\.\s', '', line_text))
+            if item_text:
+                p = doc.add_paragraph(item_text, style='List Number')
+                p.paragraph_format.space_after = Pt(3)
+                if p.runs:
+                    p.runs[0].font.size = Pt(9.5)
         # Normal paragraph
-        else:
+        elif line_text:
             p = doc.add_paragraph()
             p.paragraph_format.space_after = Pt(6)
-            # Remove bold backticks or formatting
-            clean_text = stripped.replace("**", "").replace("__", "")
-            run = p.add_run(clean_text)
+            run = p.add_run(_clean_inline_markdown(line_text))
             run.font.name = 'Calibri'
             run.font.size = Pt(10)
             run.font.color.rgb = RGBColor(51, 65, 85)
+
+        for alt_text, img_url in inline_imgs:
+            _add_docx_image(doc, alt_text, img_url)
             
         i += 1
         
@@ -297,26 +461,93 @@ def markdown_to_pdf(title: str, content_md: str, app_name: str, doc_type: str, v
     pdf.cell(0, 6, sanitize_pdf_text(meta_str), new_x='LMARGIN', new_y='NEXT')
     pdf.ln(4)
     
+    mermaid_blocks_raw = [
+        m.group(1).strip()
+        for m in re.finditer(r"```mermaid\s*\n(.*?)```", content_md, re.DOTALL)
+    ]
+    chart_pngs = {}
+    if mermaid_blocks_raw:
+        try:
+            from core.services.chart_renderer import render_mermaid_blocks_batch
+            chart_pngs = render_mermaid_blocks_batch(mermaid_blocks_raw)
+        except Exception as ce:
+            print(f"Chart batch render error (pdf): {ce}")
+
+    from fpdf.fonts import FontFace
+
     lines = content_md.splitlines()
     i = 0
     in_code_block = False
+    code_lang = ""
+    code_lines = []
+    last_heading = ""
     
     while i < len(lines):
         line = lines[i]
         stripped = line.strip()
         
         if stripped.startswith("```"):
-            in_code_block = not in_code_block
-            pdf.ln(1)
+            if in_code_block:
+                if code_lang == "mermaid":
+                    code_text = "\n".join(code_lines).strip()
+                    png_path = chart_pngs.get(code_text)
+                    if png_path and os.path.exists(png_path):
+                        try:
+                            from PIL import Image
+                            with Image.open(png_path) as cim:
+                                cw, ch = cim.size
+                            max_w = min(175, pdf.epw)
+                            disp_h = max_w * (ch / max(cw, 1))
+                            if disp_h > 205:
+                                max_w = 205 * (cw / max(ch, 1))
+                                disp_h = 205
+                            if pdf.get_y() + disp_h + 14 > pdf.h - 15:
+                                pdf.add_page()
+                            pdf.ln(3)
+                            pdf.image(png_path, w=max_w)
+                            pdf.ln(1)
+                            pdf.set_font("helvetica", "I", 8)
+                            pdf.set_text_color(100, 116, 139)
+                            pdf.multi_cell(
+                                0,
+                                4,
+                                sanitize_pdf_text(_infer_mermaid_caption(code_text, last_heading)),
+                                align="C",
+                                new_x='LMARGIN',
+                                new_y='NEXT',
+                            )
+                            pdf.ln(3)
+                        except Exception as me:
+                            print(f"Error embedding chart png in pdf: {me}")
+                    else:
+                        pdf.set_font("courier", "", 8)
+                        pdf.set_text_color(51, 65, 85)
+                        for cl in code_lines:
+                            pdf.multi_cell(0, 4.5, sanitize_pdf_text(cl) if cl else " ", new_x='LMARGIN', new_y='NEXT')
+                else:
+                    pdf.set_font("courier", "", 8)
+                    pdf.set_text_color(226, 232, 240)
+                    pdf.set_fill_color(15, 23, 42)
+                    for cl in code_lines:
+                        safe_cl = sanitize_pdf_text(cl)
+                        pdf.multi_cell(0, 4.5, f"  {safe_cl}" if safe_cl else " ", fill=True, new_x='LMARGIN', new_y='NEXT')
+                    pdf.ln(2)
+                # Always restore clean light background & dark slate text after any code block
+                pdf.set_fill_color(255, 255, 255)
+                pdf.set_text_color(30, 41, 59)
+                pdf.set_draw_color(226, 232, 240)
+                code_lines = []
+                code_lang = ""
+                in_code_block = False
+            else:
+                in_code_block = True
+                code_lang = stripped[3:].strip().lower()
+                code_lines = []
             i += 1
             continue
             
         if in_code_block:
-            pdf.set_font("courier", "", 8)
-            pdf.set_text_color(226, 232, 240)
-            pdf.set_fill_color(15, 23, 42)
-            safe_code = sanitize_pdf_text(line)
-            pdf.cell(0, 4.5, f"  {safe_code}", fill=True, new_x='LMARGIN', new_y='NEXT')
+            code_lines.append(line)
             i += 1
             continue
             
@@ -329,14 +560,30 @@ def markdown_to_pdf(title: str, content_md: str, app_name: str, doc_type: str, v
             
             data_rows = [r for r in table_lines if not re.match(r'^\|[\s\-:]+\|$', r) and not all(c in '|-: \t' for c in r)]
             if data_rows:
-                parsed_rows = [[c.strip() for c in r.strip('|').split('|')] for r in data_rows]
+                parsed_rows = [[_clean_inline_markdown(c.strip()) for c in r.strip('|').split('|')] for r in data_rows]
                 num_cols = max(len(r) for r in parsed_rows)
                 
                 pdf.ln(2)
                 pdf.set_font("helvetica", "", 8)
+                pdf.set_fill_color(255, 255, 255)
                 pdf.set_text_color(30, 41, 59)
+                pdf.set_draw_color(203, 213, 225)
                 try:
-                    with pdf.table(col_widths=None) as table:
+                    headings_style = FontFace(
+                        emphasis="B",
+                        size_pt=8.5,
+                        color=(30, 41, 59),
+                        fill_color=(238, 242, 255),
+                    )
+                    with pdf.table(
+                        col_widths=None,
+                        width=pdf.epw,
+                        text_align="LEFT",
+                        padding=2,
+                        headings_style=headings_style,
+                        cell_fill_color=(248, 250, 252),
+                        cell_fill_mode="EVEN_ROWS",
+                    ) as table:
                         for row_idx, r_cells in enumerate(parsed_rows):
                             row = table.row()
                             for c_idx in range(num_cols):
@@ -344,71 +591,87 @@ def markdown_to_pdf(title: str, content_md: str, app_name: str, doc_type: str, v
                                 row.cell(sanitize_pdf_text(val))
                 except Exception as te:
                     print(f"Table render error in PDF export: {te}")
+                pdf.set_fill_color(255, 255, 255)
+                pdf.set_text_color(30, 41, 59)
                 pdf.ln(2)
             continue
-            
-        # Image handler: ![alt](path)
-        img_match = re.match(r'^!\[(.*?)\]\((.*?)\)$', stripped)
-        if img_match:
-            alt_text = img_match.group(1).strip()
-            img_url = img_match.group(2).strip()
-            local_path = resolve_image_path(img_url)
-            if local_path and os.path.exists(local_path):
-                try:
-                    pdf.ln(3)
-                    img_w = min(155, pdf.epw)
-                    pdf.image(local_path, w=img_w)
-                    pdf.ln(1)
-                    if alt_text:
-                        pdf.set_font("helvetica", "I", 8)
-                        pdf.set_text_color(100, 116, 139)
-                        pdf.multi_cell(0, 4, sanitize_pdf_text(f"Figure: {alt_text}"), align="C", new_x='LMARGIN', new_y='NEXT')
-                    pdf.ln(2)
-                except Exception as ie:
-                    print(f"Error adding image to pdf: {ie}")
+
+        # Extract standalone OR inline images anywhere on this line
+        line_text, inline_imgs = _extract_inline_images(stripped)
+
+        # Horizontal rules
+        if line_text in ("---", "***", "___"):
+            pdf.ln(1.5)
+            pdf.set_draw_color(226, 232, 240)
+            y_pos = pdf.get_y()
+            pdf.line(10, y_pos, 200, y_pos)
+            pdf.ln(3)
             i += 1
             continue
 
         # Heading 1
-        if stripped.startswith("# "):
+        if line_text.startswith("# "):
+            last_heading = line_text[2:]
             pdf.ln(3)
             pdf.set_font("helvetica", "B", 14)
             pdf.set_text_color(30, 41, 59)
-            pdf.multi_cell(0, 7, sanitize_pdf_text(stripped[2:]), new_x='LMARGIN', new_y='NEXT')
+            pdf.multi_cell(0, 7, sanitize_pdf_text(_clean_inline_markdown(line_text[2:])), new_x='LMARGIN', new_y='NEXT')
             pdf.ln(1)
         # Heading 2
-        elif stripped.startswith("## "):
+        elif line_text.startswith("## "):
+            last_heading = line_text[3:]
             pdf.ln(2.5)
             pdf.set_font("helvetica", "B", 12)
             pdf.set_text_color(71, 85, 105)
-            pdf.multi_cell(0, 6, sanitize_pdf_text(stripped[3:]), new_x='LMARGIN', new_y='NEXT')
+            pdf.multi_cell(0, 6, sanitize_pdf_text(_clean_inline_markdown(line_text[3:])), new_x='LMARGIN', new_y='NEXT')
             pdf.ln(1)
         # Heading 3
-        elif stripped.startswith("### "):
+        elif line_text.startswith("### "):
+            last_heading = line_text[4:]
             pdf.ln(2)
             pdf.set_font("helvetica", "B", 10)
             pdf.set_text_color(99, 102, 241)
-            pdf.multi_cell(0, 5, sanitize_pdf_text(stripped[4:]), new_x='LMARGIN', new_y='NEXT')
+            pdf.multi_cell(0, 5, sanitize_pdf_text(_clean_inline_markdown(line_text[4:])), new_x='LMARGIN', new_y='NEXT')
             pdf.ln(1)
-        # Bullet
-        elif stripped.startswith("- ") or stripped.startswith("* "):
-            pdf.set_font("helvetica", "", 9)
-            pdf.set_text_color(51, 65, 85)
-            clean = sanitize_pdf_text(stripped[2:].replace("**", ""))
-            pdf.multi_cell(0, 4.5, f"  *  {clean}", new_x='LMARGIN', new_y='NEXT')
-        # Numbered list
-        elif re.match(r'^\d+\.\s', stripped):
-            pdf.set_font("helvetica", "", 9)
-            pdf.set_text_color(51, 65, 85)
-            clean = sanitize_pdf_text(stripped.replace("**", ""))
-            pdf.multi_cell(0, 4.5, f"   {clean}", new_x='LMARGIN', new_y='NEXT')
-        elif not stripped:
+        # Heading 4
+        elif line_text.startswith("#### "):
+            last_heading = line_text[5:]
             pdf.ln(1.5)
+            pdf.set_font("helvetica", "B", 9.5)
+            pdf.set_text_color(51, 65, 85)
+            pdf.multi_cell(0, 4.5, sanitize_pdf_text(_clean_inline_markdown(line_text[5:])), new_x='LMARGIN', new_y='NEXT')
+            pdf.ln(0.5)
+        # Blockquote / Callout
+        elif line_text.startswith(">"):
+            q_text = _clean_inline_markdown(re.sub(r'^(>\s*)+', '', line_text))
+            if q_text:
+                pdf.set_font("helvetica", "I", 9)
+                pdf.set_text_color(71, 85, 105)
+                pdf.multi_cell(0, 4.5, f"   | {sanitize_pdf_text(q_text)}", new_x='LMARGIN', new_y='NEXT')
+        # Bullet
+        elif line_text.startswith("- ") or line_text.startswith("* "):
+            b_text = _clean_inline_markdown(line_text[2:])
+            if b_text:
+                pdf.set_font("helvetica", "", 9)
+                pdf.set_text_color(51, 65, 85)
+                pdf.multi_cell(0, 4.5, f"  *  {sanitize_pdf_text(b_text)}", new_x='LMARGIN', new_y='NEXT')
+        # Numbered list
+        elif re.match(r'^\d+\.\s', line_text):
+            n_text = _clean_inline_markdown(line_text)
+            if n_text:
+                pdf.set_font("helvetica", "", 9)
+                pdf.set_text_color(51, 65, 85)
+                pdf.multi_cell(0, 4.5, f"   {sanitize_pdf_text(n_text)}", new_x='LMARGIN', new_y='NEXT')
+        elif not line_text:
+            if not inline_imgs:
+                pdf.ln(1.5)
         else:
             pdf.set_font("helvetica", "", 9.5)
             pdf.set_text_color(51, 65, 85)
-            clean = sanitize_pdf_text(stripped.replace("**", ""))
-            pdf.multi_cell(0, 5, clean, new_x='LMARGIN', new_y='NEXT')
+            pdf.multi_cell(0, 5, sanitize_pdf_text(_clean_inline_markdown(line_text)), new_x='LMARGIN', new_y='NEXT')
+
+        for alt_text, img_url in inline_imgs:
+            _add_pdf_image(pdf, alt_text, img_url)
             
         i += 1
             

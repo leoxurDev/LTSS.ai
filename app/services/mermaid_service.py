@@ -83,6 +83,7 @@ def sanitize_mermaid_code(code: str) -> str:
 
     sanitized = []
     seen_header = False
+    subgraph_counter = 0
 
     for line in content_lines:
         raw_trimmed = line.strip()
@@ -104,6 +105,22 @@ def sanitize_mermaid_code(code: str) -> str:
             continue
 
         if is_graph:
+            # Normalize subgraph headers with spaces: `subgraph My Title` -> `subgraph SG_1["My Title"]`
+            m_sg = re.match(r'^(\s*)subgraph\s+(.+)$', line)
+            if m_sg:
+                indent = m_sg.group(1)
+                sg_title = m_sg.group(2).strip()
+                if '[' not in sg_title:
+                    subgraph_counter += 1
+                    sanitized.append(f'{indent}subgraph SG_{subgraph_counter}[{clean_label(sg_title)}]')
+                else:
+                    sanitized.append(line)
+                continue
+
+            if raw_trimmed == "end":
+                sanitized.append(line)
+                continue
+
             processed_line = line
 
             # Fix node IDs with spaces before brackets: "Amazon EKS[Label]" -> "Amazon_EKS[Label]"
@@ -146,6 +163,9 @@ def sanitize_mermaid_code(code: str) -> str:
             sanitized.append(processed_line)
         elif is_sequence:
             processed_line = line
+            # Normalize invalid 3+ dash arrows (--->, --->>) to valid Mermaid sequence arrows
+            processed_line = re.sub(r'-{3,}>>', '-->>', processed_line)
+            processed_line = re.sub(r'-{3,}>', '-->', processed_line)
             # Ensure participant names don't have spaces unless aliased
             m_part = re.match(r'^(\s*participant\s+)([A-Za-z0-9_]+)(\s+as\s+.+)?$', processed_line)
             if not m_part and processed_line.strip().startswith("participant "):

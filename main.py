@@ -20,7 +20,8 @@ from app.models import (
 from app.config import get_setting, set_setting, get_all_settings
 from app.services.auth_service import (
     init_default_user, authenticate_user, create_user_session,
-    get_current_user_from_token, destroy_user_session
+    get_current_user_from_token, destroy_user_session,
+    get_user_permissions, hash_password, VALID_ROLES, ROLE_LABELS
 )
 from app.services.ingestion_service import (
     UPLOAD_DIR, FRAMES_DIR, extract_video_frames,
@@ -32,6 +33,7 @@ from app.services.gemini_service import (
     generate_system_understanding_document, generate_standard_operating_procedure,
     get_sample_demo_data, format_clean_full_transcript,
     generate_application_system_understanding_document,
+    extract_relevant_topics_from_sessions,
     repair_and_parse_json_transcript,
     copilot_agent_edit
 )
@@ -146,6 +148,8 @@ os.makedirs(FRAMES_DIR, exist_ok=True)
 
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 templates = Jinja2Templates(directory=TEMPLATES_DIR)
+templates.env.globals["get_user_permissions"] = get_user_permissions
+templates.env.globals["ROLE_LABELS"] = ROLE_LABELS
 
 # Auth dependency
 def get_current_user(request: Request):
@@ -158,6 +162,16 @@ def require_auth(request: Request):
         raise HTTPException(
             status_code=status.HTTP_307_TEMPORARY_REDIRECT,
             headers={"Location": "/login"}
+        )
+    return user
+
+def require_permission(request: Request, perm_key: str):
+    user = require_auth(request)
+    perms = get_user_permissions(user)
+    if not perms.get(perm_key, False):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Your role ({perms.get('role_label')}) does not have permission for this action."
         )
     return user
 
@@ -200,6 +214,7 @@ async def logout_action(request: Request):
 # ================= DASHBOARD & APPLICATIONS ================= #
 
 @app.get("/", response_class=HTMLResponse)
+@app.get("/workspaces", response_class=HTMLResponse)
 async def dashboard(request: Request, db: Session = Depends(get_db)):
     user = get_current_user(request)
     if not user:
@@ -213,6 +228,7 @@ async def dashboard(request: Request, db: Session = Depends(get_db)):
     return templates.TemplateResponse("dashboard.html", {
         "request": request,
         "user": user,
+        "perms": get_user_permissions(user),
         "applications": apps,
         "total_sessions": total_sessions,
         "total_documents": total_docs,
@@ -220,6 +236,7 @@ async def dashboard(request: Request, db: Session = Depends(get_db)):
     })
 
 @app.post("/applications/create")
+@app.post("/workspaces/create")
 async def create_application(
     request: Request,
     name: str = Form(...),
@@ -228,7 +245,7 @@ async def create_application(
     description: Optional[str] = Form(None),
     db: Session = Depends(get_db)
 ):
-    require_auth(request)
+    require_permission(request, "can_create_workspace")
     new_app = Application(
         name=name.strip(),
         domain=domain.strip() if domain else "General Enterprise",
@@ -241,17 +258,24 @@ async def create_application(
     return RedirectResponse(url=f"/applications/{new_app.id}", status_code=302)
 
 @app.get("/applications/{app_id}", response_class=HTMLResponse)
+@app.get("/workspaces/{app_id}", response_class=HTMLResponse)
 async def application_detail(app_id: int, request: Request, tab: str = "sessions", db: Session = Depends(get_db)):
     user = require_auth(request)
     app_obj = db.query(Application).filter(Application.id == app_id).first()
     if not app_obj:
-        raise HTTPException(status_code=404, detail="Application not found")
+        raise HTTPException(status_code=404, detail="Workspace not found")
 
-    # Fetch Application-level Master SUD if already generated
+    # Fetch Workspace-level Master TUD/SUD if already generated
     app_sud = db.query(Document).filter(
         Document.application_id == app_obj.id,
-        Document.doc_type == "SUD"
+        Document.doc_type == "SUD",
+        Document.session_id.is_(None)
     ).first()
+    if not app_sud:
+        app_sud = db.query(Document).filter(
+            Document.application_id == app_obj.id,
+            Document.doc_type == "SUD"
+        ).first()
 
     app_revisions = []
     latest_app_approval = None
@@ -274,6 +298,7 @@ async def application_detail(app_id: int, request: Request, tab: str = "sessions
     return templates.TemplateResponse("application_detail.html", {
         "request": request,
         "user": user,
+        "perms": get_user_permissions(user),
         "application": app_obj,
         "app_sud": app_sud,
         "app_revisions": app_revisions,
@@ -282,23 +307,73 @@ async def application_detail(app_id: int, request: Request, tab: str = "sessions
         "active_tab": tab
     })
 
+@app.post("/applications/{app_id}/topics")
+@app.post("/workspaces/{app_id}/topics")
+async def extract_workspace_topics(
+    app_id: int,
+    data: dict,
+    request: Request,
+    db: Session = Depends(get_db)
+):
+    """Extracts relevant technical topics from selected session transcripts in the Workspace."""
+    require_auth(request)
+    app_obj = db.query(Application).filter(Application.id == app_id).first()
+    if not app_obj:
+        raise HTTPException(status_code=404, detail="Workspace not found")
+
+    raw_ids = data.get("session_ids") or []
+    try:
+        session_ids = [int(x) for x in raw_ids]
+    except Exception:
+        session_ids = []
+
+    sessions_data = []
+    for s in app_obj.sessions:
+        if session_ids and s.id not in session_ids:
+            continue
+        trans_doc = db.query(Document).filter(Document.session_id == s.id, Document.doc_type == "TRANSCRIPT").first()
+        segments = db.query(TranscriptSegment).filter(TranscriptSegment.session_id == s.id).order_by(TranscriptSegment.order_idx).all()
+        trans_text = trans_doc.content if trans_doc else "\n".join([f"{seg.speaker}: {seg.text}" for seg in segments])
+        if trans_text.strip():
+            sessions_data.append({
+                "session_id": s.id,
+                "name": s.name,
+                "transcript_content": trans_text
+            })
+
+    if not sessions_data:
+        return JSONResponse({"success": True, "topics": []})
+
+    topics = extract_relevant_topics_from_sessions(app_obj.name, sessions_data)
+    return JSONResponse({"success": True, "topics": topics})
+
 @app.post("/applications/{app_id}/generate-sud")
+@app.post("/workspaces/{app_id}/generate-tud")
 async def generate_application_sud_action(
     app_id: int,
     request: Request,
     session_ids: List[int] = Form(...),
     include_transcripts: bool = Form(True),
     include_sops: bool = Form(True),
+    selected_topics: Optional[List[str]] = Form(None),
     focus_topics: Optional[str] = Form(None),
     db: Session = Depends(get_db)
 ):
-    user = require_auth(request)
+    user = require_permission(request, "can_generate_tud")
     app_obj = db.query(Application).filter(Application.id == app_id).first()
     if not app_obj:
-        raise HTTPException(status_code=404, detail="Application not found")
+        raise HTTPException(status_code=404, detail="Workspace not found")
 
     if not session_ids:
         raise HTTPException(status_code=400, detail="Please select at least one session to synthesize.")
+
+    # Combine checked topic chips + custom topics text
+    topic_parts = []
+    if selected_topics:
+        topic_parts.extend([t.strip() for t in selected_topics if t and t.strip()])
+    if focus_topics and focus_topics.strip():
+        topic_parts.append(focus_topics.strip())
+    combined_focus_topics = ", ".join(dict.fromkeys(topic_parts))
 
     selected_sessions_data = []
     for sid in session_ids:
@@ -355,20 +430,21 @@ async def generate_application_sud_action(
     if not selected_sessions_data:
         raise HTTPException(status_code=400, detail="No session data found for the selected sessions.")
 
-    # Synthesize Master Application SUD
+    # Synthesize Master Workspace TUD strictly for selected relevant topics
     sud_content = generate_application_system_understanding_document(
         app_name=app_obj.name,
         app_description=app_obj.description,
         selected_sessions=selected_sessions_data,
-        focus_topics=focus_topics,
+        focus_topics=combined_focus_topics,
         sme_lead=app_obj.sme_default_email or (selected_sessions_data[0].get("sme_name") if selected_sessions_data else None)
     )
     sud_content = sanitize_markdown_mermaid(sud_content)
 
-    # Save or update Application-level SUD Document
+    # Save or update Workspace-level TUD/SUD Document
     app_sud = db.query(Document).filter(
         Document.application_id == app_obj.id,
-        Document.doc_type == "SUD"
+        Document.doc_type == "SUD",
+        Document.session_id.is_(None)
     ).first()
 
     if not app_sud:
@@ -376,7 +452,7 @@ async def generate_application_sud_action(
             application_id=app_obj.id,
             session_id=None,
             doc_type="SUD",
-            title=f"System Understanding Document: {app_obj.name}",
+            title=f"Technical Understanding Document: {app_obj.name}",
             content=sud_content,
             version=1,
             status="draft"
@@ -385,6 +461,7 @@ async def generate_application_sud_action(
         db.commit()
         db.refresh(app_sud)
     else:
+        app_sud.title = f"Technical Understanding Document: {app_obj.name}"
         app_sud.content = sud_content
         app_sud.version += 1
         db.commit()
@@ -394,7 +471,7 @@ async def generate_application_sud_action(
         version=app_sud.version,
         content=sud_content,
         author=user.get("full_name") or user.get("username") or "Gemini AI Architect",
-        change_summary=f"Synthesized Enterprise Master SUD across {len(selected_sessions_data)} sessions with multi-diagram architecture"
+        change_summary=f"Synthesized Technical Understanding Document across {len(selected_sessions_data)} sessions" + (f" (Topics: {combined_focus_topics[:120]})" if combined_focus_topics else "")
     )
     db.add(rev)
     db.commit()
@@ -402,8 +479,9 @@ async def generate_application_sud_action(
     return RedirectResponse(url=f"/applications/{app_obj.id}?tab=sud", status_code=302)
 
 @app.post("/applications/{app_id}/delete")
+@app.post("/workspaces/{app_id}/delete")
 async def delete_application(app_id: int, request: Request, db: Session = Depends(get_db)):
-    require_auth(request)
+    require_permission(request, "can_delete_workspace")
     app_obj = db.query(Application).filter(Application.id == app_id).first()
     if app_obj:
         db.delete(app_obj)
@@ -413,6 +491,7 @@ async def delete_application(app_id: int, request: Request, db: Session = Depend
 # ================= SESSIONS & INGESTION ================= #
 
 @app.post("/applications/{app_id}/sessions/create")
+@app.post("/workspaces/{app_id}/sessions/create")
 async def create_session(
     app_id: int,
     request: Request,
@@ -425,10 +504,10 @@ async def create_session(
     media_file: Optional[UploadFile] = File(None),
     db: Session = Depends(get_db)
 ):
-    require_auth(request)
+    require_permission(request, "can_create_session")
     app_obj = db.query(Application).filter(Application.id == app_id).first()
     if not app_obj:
-        raise HTTPException(status_code=404, detail="Application not found")
+        raise HTTPException(status_code=404, detail="Workspace not found")
 
     session_obj = SessionModel(
         application_id=app_id,
@@ -489,12 +568,70 @@ async def create_session(
 
     return RedirectResponse(url=f"/sessions/{session_obj.id}", status_code=302)
 
+@app.post("/sessions/{session_id}/upload-media")
+async def upload_session_media(
+    session_id: int,
+    request: Request,
+    source_type: str = Form("manual_upload"),
+    source_url: Optional[str] = Form(None),
+    media_file: Optional[UploadFile] = File(None),
+    db: Session = Depends(get_db)
+):
+    """Upload or replace video/audio media directly inside an existing session."""
+    require_permission(request, "can_create_session")
+    sess = db.query(SessionModel).filter(SessionModel.id == session_id).first()
+    if not sess:
+        raise HTTPException(status_code=404, detail="Session not found")
+
+    sess.source_type = source_type
+    sess.source_url = source_url.strip() if source_url else None
+    sess.error_message = None
+
+    saved_file_path = None
+    file_name = None
+    try:
+        if source_type == "manual_upload" and media_file and media_file.filename:
+            file_name = f"session_{sess.id}_{media_file.filename}"
+            saved_file_path = os.path.join(UPLOAD_DIR, file_name)
+            with open(saved_file_path, "wb") as f:
+                shutil.copyfileobj(media_file.file, f)
+            dur_sec = get_media_duration_seconds(saved_file_path)
+            if dur_sec > 0:
+                sess.duration = format_seconds(dur_sec)
+        elif source_type == "gdrive" and source_url:
+            file_id = extract_gdrive_id(source_url)
+            if file_id:
+                file_name = f"session_{sess.id}_gdrive.mp4"
+                saved_file_path = os.path.join(UPLOAD_DIR, file_name)
+                download_from_google_drive(file_id, saved_file_path)
+                dur_sec = get_media_duration_seconds(saved_file_path)
+                if dur_sec > 0:
+                    sess.duration = format_seconds(dur_sec)
+        elif source_type == "url" and source_url:
+            saved_file_path, file_name, dur_sec = download_video_url(source_url, sess.id)
+            if dur_sec > 0:
+                sess.duration = format_seconds(dur_sec)
+
+        if saved_file_path and os.path.exists(saved_file_path):
+            sess.file_path = saved_file_path
+            sess.file_name = file_name
+            sess.file_size = os.path.getsize(saved_file_path)
+            sess.status = "uploaded"
+        db.commit()
+    except Exception as e:
+        print(f"Error updating session media: {e}")
+        sess.error_message = str(e)
+        db.commit()
+
+    return RedirectResponse(url=f"/sessions/{sess.id}", status_code=302)
+
 @app.post("/applications/{app_id}/sessions/demo")
+@app.post("/workspaces/{app_id}/sessions/demo")
 async def create_demo_session(app_id: int, request: Request, db: Session = Depends(get_db)):
-    require_auth(request)
+    require_permission(request, "can_create_session")
     app_obj = db.query(Application).filter(Application.id == app_id).first()
     if not app_obj:
-        raise HTTPException(status_code=404, detail="Application not found")
+        raise HTTPException(status_code=404, detail="Workspace not found")
 
     session_name = f"Session {len(app_obj.sessions) + 1}: Architecture & Core Flow Walkthrough"
     sme_email = app_obj.sme_default_email or "alex.vance@enterprise-sample.com"
@@ -653,6 +790,7 @@ async def session_detail(session_id: int, request: Request, db: Session = Depend
     return templates.TemplateResponse("session_detail.html", {
         "request": request,
         "user": user,
+        "perms": get_user_permissions(user),
         "session": sess,
         "transcript_doc": transcript_doc,
         "sud_doc": sud_doc,
@@ -663,7 +801,7 @@ async def session_detail(session_id: int, request: Request, db: Session = Depend
 
 @app.post("/sessions/{session_id}/delete")
 async def delete_session(session_id: int, request: Request, db: Session = Depends(get_db)):
-    require_auth(request)
+    require_permission(request, "can_delete_session")
     sess = db.query(SessionModel).filter(SessionModel.id == session_id).first()
     if sess:
         app_id = sess.application_id
@@ -890,16 +1028,17 @@ def execute_ai_pipeline(session_id: int):
 
 @app.post("/sessions/{session_id}/generate-sop")
 async def generate_session_sop_action(session_id: int, request: Request, db: Session = Depends(get_db)):
-    user = require_auth(request)
+    user = require_permission(request, "can_generate_sop")
     sess = db.query(SessionModel).filter(SessionModel.id == session_id).first()
     if not sess:
         raise HTTPException(status_code=404, detail="Session not found")
 
     segments = db.query(TranscriptSegment).filter(TranscriptSegment.session_id == sess.id).order_by(TranscriptSegment.order_idx).all()
-    if not segments:
-        raise HTTPException(status_code=400, detail="Please transcribe the session before generating the operational SOP.")
+    trans_doc = db.query(Document).filter(Document.session_id == sess.id, Document.doc_type == "TRANSCRIPT").first()
+    if not segments and not (trans_doc and trans_doc.content):
+        raise HTTPException(status_code=400, detail="Please transcribe the session before generating the technical SOP.")
 
-    combined_text = "\n".join([f"[{s.timestamp_formatted}] {s.speaker}: {s.text}" for s in segments])
+    combined_text = trans_doc.content if (trans_doc and trans_doc.content) else "\n".join([f"[{s.timestamp_formatted}] {s.speaker}: {s.text}" for s in segments])
 
     visual_frames_for_ai = []
     seen = set()
@@ -967,7 +1106,7 @@ async def generate_session_sop_action(session_id: int, request: Request, db: Ses
 
 @app.post("/sessions/{session_id}/process")
 async def process_session_ai(session_id: int, request: Request, db: Session = Depends(get_db)):
-    require_auth(request)
+    require_permission(request, "can_process_ai")
     sess = db.query(SessionModel).filter(SessionModel.id == session_id).first()
     if not sess:
         raise HTTPException(status_code=404, detail="Session not found")
@@ -1038,7 +1177,7 @@ async def get_session_progress(session_id: int, request: Request, db: Session = 
 
 @app.post("/sessions/{session_id}/generate-demo")
 async def generate_demo_action(session_id: int, request: Request, db: Session = Depends(get_db)):
-    require_auth(request)
+    require_permission(request, "can_process_ai")
     sess = db.query(SessionModel).filter(SessionModel.id == session_id).first()
     if not sess:
         raise HTTPException(status_code=404, detail="Session not found")
@@ -1133,7 +1272,7 @@ async def update_document_content(
     change_notes: str = Form(...),
     db: Session = Depends(get_db)
 ):
-    user = require_auth(request)
+    user = require_permission(request, "can_edit_docs")
     doc = db.query(Document).filter(Document.id == doc_id).first()
     if not doc:
         raise HTTPException(status_code=404, detail="Document not found")
@@ -1147,6 +1286,17 @@ async def update_document_content(
     doc.version += 1
     doc.content = new_content
     doc.status = "pending_approval"
+
+    rev = Revision(
+        document_id=doc.id,
+        version=doc.version,
+        content=new_content,
+        author=user.get("full_name") or user.get("username") or "Editor",
+        change_summary=change_notes.strip() or diff_data.get("summary") or "Manual document edit",
+        diff_content=diff_data.get("diff_text", "")
+    )
+    db.add(rev)
+
     # Determine application and session details
     if doc.session:
         app_name = doc.session.application.name
@@ -1157,12 +1307,12 @@ async def update_document_content(
         redirect_url = f"/sessions/{doc.session_id}"
     elif doc.application:
         app_name = doc.application.name
-        session_name = "Enterprise Master System Understanding"
+        session_name = "Workspace Technical Understanding Document (TUD)"
         sme_email = doc.application.sme_default_email or "sme@enterprise.com"
         sme_name = f"{doc.application.name} Lead SME"
         redirect_url = f"/applications/{doc.application_id}?tab=sud"
     else:
-        app_name = "Enterprise Application"
+        app_name = "Workspace"
         session_name = "Master Document"
         sme_email = "sme@enterprise.com"
         sme_name = "Technical Authority"
@@ -1212,7 +1362,7 @@ async def document_copilot_chat(
     request: Request,
     db: Session = Depends(get_db)
 ):
-    user = require_auth(request)
+    user = require_permission(request, "can_use_copilot")
     doc = db.query(Document).filter(Document.id == doc_id).first()
     if not doc:
         raise HTTPException(status_code=404, detail="Document not found")
@@ -1290,7 +1440,7 @@ async def document_copilot_apply(
     request: Request,
     db: Session = Depends(get_db)
 ):
-    user = require_auth(request)
+    user = require_permission(request, "can_use_copilot")
     doc = db.query(Document).filter(Document.id == doc_id).first()
     if not doc:
         raise HTTPException(status_code=404, detail="Document not found")
@@ -1334,7 +1484,7 @@ async def request_approval_manual(
     notes: Optional[str] = Form(None),
     db: Session = Depends(get_db)
 ):
-    user = require_auth(request)
+    user = require_permission(request, "can_request_approval")
     doc = db.query(Document).filter(Document.id == doc_id).first()
     if not doc:
         raise HTTPException(status_code=404, detail="Document not found")
@@ -1396,23 +1546,35 @@ async def request_approval_manual(
 
 # ================= DOCUMENT EXPORT (DOCX / PDF / MARKDOWN) ================= #
 
+def _resolve_doc_export_meta(doc: Document):
+    if doc.session and doc.session.application:
+        app_name = doc.session.application.name
+        scope_name = doc.session.name
+    elif doc.application:
+        app_name = doc.application.name
+        scope_name = "Workspace_TUD"
+    else:
+        app_name = "Workspace"
+        scope_name = "Document"
+    doc_label = "TUD" if doc.doc_type == "SUD" else doc.doc_type
+    raw_filename = f"{app_name}_{scope_name}_{doc_label}_v{doc.version}"
+    safe_name = re.sub(r'[^a-zA-Z0-9_\-]', '_', raw_filename)
+    return app_name, scope_name, doc_label, safe_name
+
 @app.get("/documents/{doc_id}/export/docx")
 async def export_document_docx(doc_id: int, request: Request, db: Session = Depends(get_db)):
-    user = require_auth(request)
+    require_auth(request)
     doc = db.query(Document).filter(Document.id == doc_id).first()
     if not doc:
         raise HTTPException(status_code=404, detail="Document not found")
 
-    app_name = doc.session.application.name if doc.session and doc.session.application else "Application"
-    session_name = doc.session.name if doc.session else "Session"
-    raw_filename = f"{app_name}_{session_name}_{doc.doc_type}_v{doc.version}"
-    safe_name = re.sub(r'[^a-zA-Z0-9_\-]', '_', raw_filename)
+    app_name, scope_name, doc_label, safe_name = _resolve_doc_export_meta(doc)
 
     docx_io = markdown_to_docx(
-        title=doc.title or f"{doc.doc_type} - {session_name}",
+        title=doc.title or f"{doc_label} - {scope_name}",
         content_md=doc.content or "",
         app_name=app_name,
-        doc_type=doc.doc_type,
+        doc_type=doc_label,
         version=doc.version
     )
 
@@ -1426,21 +1588,18 @@ async def export_document_docx(doc_id: int, request: Request, db: Session = Depe
 
 @app.get("/documents/{doc_id}/export/pdf")
 async def export_document_pdf(doc_id: int, request: Request, db: Session = Depends(get_db)):
-    user = require_auth(request)
+    require_auth(request)
     doc = db.query(Document).filter(Document.id == doc_id).first()
     if not doc:
         raise HTTPException(status_code=404, detail="Document not found")
 
-    app_name = doc.session.application.name if doc.session and doc.session.application else "Application"
-    session_name = doc.session.name if doc.session else "Session"
-    raw_filename = f"{app_name}_{session_name}_{doc.doc_type}_v{doc.version}"
-    safe_name = re.sub(r'[^a-zA-Z0-9_\-]', '_', raw_filename)
+    app_name, scope_name, doc_label, safe_name = _resolve_doc_export_meta(doc)
 
     pdf_io = markdown_to_pdf(
-        title=doc.title or f"{doc.doc_type} - {session_name}",
+        title=doc.title or f"{doc_label} - {scope_name}",
         content_md=doc.content or "",
         app_name=app_name,
-        doc_type=doc.doc_type,
+        doc_type=doc_label,
         version=doc.version
     )
 
@@ -1454,15 +1613,12 @@ async def export_document_pdf(doc_id: int, request: Request, db: Session = Depen
 
 @app.get("/documents/{doc_id}/export/md")
 async def export_document_markdown(doc_id: int, request: Request, db: Session = Depends(get_db)):
-    user = require_auth(request)
+    require_auth(request)
     doc = db.query(Document).filter(Document.id == doc_id).first()
     if not doc:
         raise HTTPException(status_code=404, detail="Document not found")
 
-    app_name = doc.session.application.name if doc.session and doc.session.application else "Application"
-    session_name = doc.session.name if doc.session else "Session"
-    raw_filename = f"{app_name}_{session_name}_{doc.doc_type}_v{doc.version}"
-    safe_name = re.sub(r'[^a-zA-Z0-9_\-]', '_', raw_filename)
+    _, _, _, safe_name = _resolve_doc_export_meta(doc)
 
     return Response(
         content=doc.content or "",
@@ -1538,17 +1694,81 @@ async def sme_review_submit(
 
     return RedirectResponse(url=f"/review/{token}", status_code=302)
 
-# ================= SETTINGS & TESTS ================= #
+# ================= SETTINGS, USERS & TESTS ================= #
 
 @app.get("/settings", response_class=HTMLResponse)
-async def settings_page(request: Request):
-    user = require_auth(request)
+async def settings_page(request: Request, db: Session = Depends(get_db)):
+    user = require_permission(request, "can_manage_settings")
     all_settings = get_all_settings()
+    users = db.query(User).order_by(User.created_at.asc()).all()
     return templates.TemplateResponse("settings.html", {
         "request": request,
         "user": user,
-        "settings": all_settings
+        "perms": get_user_permissions(user),
+        "settings": all_settings,
+        "users": users,
+        "valid_roles": VALID_ROLES
     })
+
+@app.post("/settings/users/create")
+async def create_user_account(
+    request: Request,
+    username: str = Form(...),
+    password: str = Form(...),
+    full_name: str = Form(...),
+    email: Optional[str] = Form(None),
+    role: str = Form("readonly"),
+    db: Session = Depends(get_db)
+):
+    require_permission(request, "can_manage_users")
+    uname = username.strip()
+    target_role = role.strip().lower()
+    if target_role not in VALID_ROLES:
+        target_role = "readonly"
+    existing = db.query(User).filter(User.username == uname).first()
+    if existing:
+        existing.full_name = full_name.strip() or existing.full_name
+        existing.email = email.strip() if email else existing.email
+        existing.role = target_role
+        if password.strip():
+            existing.password_hash = hash_password(password.strip())
+    else:
+        db.add(User(
+            username=uname,
+            password_hash=hash_password(password.strip() or "welcome123"),
+            full_name=full_name.strip() or uname,
+            email=email.strip() if email else None,
+            role=target_role
+        ))
+    db.commit()
+    return RedirectResponse(url="/settings", status_code=302)
+
+@app.post("/settings/users/{user_id}/role")
+async def update_user_role(
+    user_id: int,
+    request: Request,
+    role: str = Form(...),
+    db: Session = Depends(get_db)
+):
+    require_permission(request, "can_manage_users")
+    target = db.query(User).filter(User.id == user_id).first()
+    if target and role.strip().lower() in VALID_ROLES:
+        target.role = role.strip().lower()
+        db.commit()
+    return RedirectResponse(url="/settings", status_code=302)
+
+@app.post("/settings/users/{user_id}/delete")
+async def delete_user_account(
+    user_id: int,
+    request: Request,
+    db: Session = Depends(get_db)
+):
+    current = require_permission(request, "can_manage_users")
+    target = db.query(User).filter(User.id == user_id).first()
+    if target and target.id != current.get("id") and target.username != "admin":
+        db.delete(target)
+        db.commit()
+    return RedirectResponse(url="/settings", status_code=302)
 
 @app.post("/settings/save")
 async def save_settings(
@@ -1565,7 +1785,7 @@ async def save_settings(
     smtp_use_tls: Optional[str] = Form("false"),
     base_url: str = Form("http://localhost:8000")
 ):
-    require_auth(request)
+    require_permission(request, "can_manage_settings")
     
     # Save settings only if not masked or provided
     if gemini_api_key and not gemini_api_key.startswith("••••") and not "••••••••" in gemini_api_key:
@@ -1590,7 +1810,8 @@ async def save_settings(
     return RedirectResponse(url="/settings", status_code=302)
 
 @app.post("/settings/test-gemini")
-async def api_test_gemini(data: dict):
+async def api_test_gemini(data: dict, request: Request):
+    require_permission(request, "can_manage_settings")
     key = data.get("api_key", "")
     model = data.get("model", "")
     if not key or "••••" in key:
@@ -1599,7 +1820,8 @@ async def api_test_gemini(data: dict):
     return JSONResponse(content=result)
 
 @app.post("/settings/test-smtp")
-async def api_test_smtp(data: dict):
+async def api_test_smtp(data: dict, request: Request):
+    require_permission(request, "can_manage_settings")
     to_email = data.get("to_email", "")
     host = get_setting("smtp_host", "smtp.gmail.com")
     port = int(get_setting("smtp_port", "587") or "587")

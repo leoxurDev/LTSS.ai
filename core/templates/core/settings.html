@@ -1,0 +1,295 @@
+{% extends "core/base.html" %}
+{% block title %}Settings &amp; RBAC — LTSS.ai{% endblock %}
+
+{% block content %}
+<div class="d-grid gap-3 gap-md-4">
+  <section class="glass-panel">
+    <div class="d-flex flex-column flex-md-row align-items-start align-items-md-center justify-content-between gap-2">
+      <div>
+        <span class="badge glass-pill px-2.5 py-1 mb-1" style="color: var(--accent);">Administration</span>
+        <h1 class="fw-bold mb-1" style="font-size: var(--font-title);">Settings &amp; Role Access</h1>
+        <p class="text-muted-adaptive mb-0 small">Configure Gemini API, SMTP alerts, and team RBAC accounts (Lead, SRE, SME, Read-Only).</p>
+      </div>
+      {% if perms.can_access_django_admin %}
+      <a href="/admin/" class="btn btn-sm btn-glass-primary watch-full-btn">Open Django Admin Console &rarr;</a>
+      {% endif %}
+    </div>
+
+    {% if saved %}
+    <div class="alert alert-success py-2 px-3 rounded-3 mt-3 mb-0 small">Settings saved successfully.</div>
+    {% endif %}
+    {% if user_msg %}
+    <div class="alert alert-success py-2 px-3 rounded-3 mt-3 mb-0 small">{{ user_msg }}</div>
+    {% endif %}
+    {% if user_err %}
+    <div class="alert alert-danger py-2 px-3 rounded-3 mt-3 mb-0 small">{{ user_err }}</div>
+    {% endif %}
+  </section>
+
+  <!-- Gemini & SMTP Config -->
+  <section class="glass-panel">
+    <h5 class="fw-bold mb-3">AI &amp; SMTP Configuration</h5>
+    <form method="post" action="/settings/" class="d-grid gap-3">
+      {% csrf_token %}
+      <div class="row g-3">
+        <div class="col-12 col-md-6">
+          <label class="form-label small fw-semibold">Gemini API Key</label>
+          <input type="password" id="geminiApiKeyInput" name="gemini_api_key" value="{{ settings.gemini_api_key.value }}" class="form-control glass-input" placeholder="AIza...">
+        </div>
+        <div class="col-12 col-md-3">
+          <label class="form-label small fw-semibold">Primary Model</label>
+          <select id="geminiModelInput" name="gemini_model" class="form-select glass-input">
+            {% for m in available_models %}
+            <option value="{{ m }}" {% if settings.gemini_model.value == m %}selected{% endif %}>{{ m }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="col-12 col-md-3">
+          <label class="form-label small fw-semibold">Fallback Model</label>
+          <select id="geminiFallbackInput" name="gemini_fallback_model" class="form-select glass-input">
+            {% for m in available_models %}
+            <option value="{{ m }}" {% if settings.gemini_fallback_model.value == m %}selected{% endif %}>{{ m }}</option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <div class="col-12 col-md-4">
+          <label class="form-label small fw-semibold">SMTP Host</label>
+          <input type="text" name="smtp_host" value="{{ settings.smtp_host.value }}" class="form-control glass-input">
+        </div>
+        <div class="col-6 col-md-2">
+          <label class="form-label small fw-semibold">SMTP Port</label>
+          <input type="text" name="smtp_port" value="{{ settings.smtp_port.value }}" class="form-control glass-input">
+        </div>
+        <div class="col-6 col-md-3">
+          <label class="form-label small fw-semibold">SMTP User</label>
+          <input type="text" name="smtp_user" value="{{ settings.smtp_user.value }}" class="form-control glass-input">
+        </div>
+        <div class="col-12 col-md-3">
+          <label class="form-label small fw-semibold">SMTP Password</label>
+          <input type="password" name="smtp_password" value="{{ settings.smtp_password.value }}" class="form-control glass-input">
+        </div>
+
+        <div class="col-12 col-md-4">
+          <label class="form-label small fw-semibold">From Email</label>
+          <input type="email" name="smtp_from_email" value="{{ settings.smtp_from_email.value }}" class="form-control glass-input">
+        </div>
+        <div class="col-12 col-md-4">
+          <label class="form-label small fw-semibold">From Name</label>
+          <input type="text" name="smtp_from_name" value="{{ settings.smtp_from_name.value }}" class="form-control glass-input">
+        </div>
+        <div class="col-12 col-md-4">
+          <label class="form-label small fw-semibold">Public Base URL</label>
+          <input type="url" name="base_url" value="{{ settings.base_url.value }}" class="form-control glass-input">
+        </div>
+      </div>
+
+      <div class="d-flex flex-wrap align-items-center gap-2 pt-2">
+        <button type="submit" class="btn btn-glass-primary watch-full-btn">Save All Settings</button>
+        <button type="button" onclick="testGeminiKey()" id="testGeminiBtn" class="btn btn-glass-ghost watch-full-btn">
+          Test AI Reachability &amp; Speed
+        </button>
+        <button type="button" onclick="loadLiveModels()" class="btn btn-glass-ghost watch-full-btn">
+          Refresh Available Models
+        </button>
+        <span id="geminiTestResult" class="small fw-semibold"></span>
+      </div>
+
+      <!-- Live Model Reachability & Latency Matrix -->
+      <div id="geminiModelBenchBox" class="d-none mt-2 p-3 rounded-3 glass-pill border-0">
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+          <span class="small fw-bold">Live Google Gemini Model Availability &amp; Latency</span>
+          <button type="button" id="useFastestBtn" class="btn btn-sm btn-glass-primary d-none" onclick="applyFastestModel()">
+            Select Fastest Model
+          </button>
+        </div>
+        <div id="geminiBenchList" class="d-flex flex-wrap gap-2"></div>
+      </div>
+    </form>
+  </section>
+
+  <!-- Team & Role Access Management (Zero Hardcoded Demo Passwords) -->
+  <section class="glass-panel">
+    <h5 class="fw-bold mb-3">Team &amp; Role Access (Django RBAC)</h5>
+
+    <form method="post" action="/settings/users/create/" class="row g-2 align-items-end mb-4 pb-3 border-bottom border-secondary border-opacity-10">
+      {% csrf_token %}
+      <div class="col-12 col-sm-6 col-lg-2">
+        <label class="form-label small fw-semibold">Username *</label>
+        <input type="text" name="username" required class="form-control form-control-sm glass-input">
+      </div>
+      <div class="col-12 col-sm-6 col-lg-2">
+        <label class="form-label small fw-semibold">Full Name</label>
+        <input type="text" name="full_name" class="form-control form-control-sm glass-input">
+      </div>
+      <div class="col-12 col-sm-6 col-lg-2">
+        <label class="form-label small fw-semibold">Email</label>
+        <input type="email" name="email" class="form-control form-control-sm glass-input">
+      </div>
+      <div class="col-12 col-sm-6 col-lg-2">
+        <label class="form-label small fw-semibold">Password *</label>
+        <input type="password" name="password" required minlength="6" class="form-control form-control-sm glass-input">
+      </div>
+      <div class="col-8 col-lg-2">
+        <label class="form-label small fw-semibold">Role</label>
+        <select name="role" class="form-select form-select-sm glass-input">
+          {% for code, label in role_choices %}
+          <option value="{{ code }}">{{ label }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-4 col-lg-2 d-flex flex-column gap-1">
+        <label class="form-check-label small d-flex align-items-center gap-1">
+          <input type="checkbox" name="is_superuser" class="form-check-input m-0">
+          <span>Superuser</span>
+        </label>
+        <button type="submit" class="btn btn-sm btn-glass-primary w-100">Add User</button>
+      </div>
+    </form>
+
+    <div class="table-responsive">
+      <table class="table table-borderless align-middle mb-0" style="color: var(--text-primary);">
+        <thead>
+          <tr class="small text-muted-adaptive border-bottom border-secondary border-opacity-10">
+            <th>Username</th>
+            <th>Name / Email</th>
+            <th>Role</th>
+            <th class="text-end">Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for u in users_list %}
+          <tr class="border-bottom border-secondary border-opacity-10">
+            <td class="fw-semibold">
+              {{ u.username }}
+              {% if u.is_superuser %}<span class="badge bg-primary ms-1">Superuser</span>{% endif %}
+            </td>
+            <td class="small text-secondary-adaptive">{{ u.first_name }} {{ u.email }}</td>
+            <td>
+              {% if u.is_superuser %}
+                <span class="small fw-semibold">Administrator (Superuser)</span>
+              {% else %}
+                <form method="post" action="/settings/users/{{ u.id }}/role/" class="d-inline-flex gap-1">
+                  {% csrf_token %}
+                  <select name="role" onchange="this.form.submit()" class="form-select form-select-sm glass-input" style="max-width: 170px;">
+                    {% for code, label in role_choices %}
+                    <option value="{{ code }}" {% if u.profile.role == code %}selected{% endif %}>{{ label }}</option>
+                    {% endfor %}
+                  </select>
+                </form>
+              {% endif %}
+            </td>
+            <td class="text-end">
+              {% if u.id != request.user.id %}
+              <form method="post" action="/settings/users/{{ u.id }}/delete/" class="d-inline" onsubmit="return confirm('Delete user {{ u.username|escapejs }}?');">
+                {% csrf_token %}
+                <button type="submit" class="btn btn-sm btn-glass-ghost text-danger">Delete</button>
+              </form>
+              {% else %}
+              <span class="small text-muted-adaptive">Current</span>
+              {% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+  function getCookie(name) {
+    const val = document.cookie.split('; ').find(r => r.startsWith(name + '='));
+    return val ? decodeURIComponent(val.split('=')[1]) : '';
+  }
+
+  let fastestDiscoveredModel = '';
+
+  function populateModelDropdowns(models) {
+    if (!models || !models.length) return;
+    const primarySel = document.getElementById('geminiModelInput');
+    const fallbackSel = document.getElementById('geminiFallbackInput');
+    const prevPrimary = primarySel.value;
+    const prevFallback = fallbackSel.value;
+
+    const buildOpts = (selectedVal) => models.map(m => {
+      const name = typeof m === 'string' ? m : m.name;
+      const lat = (m && typeof m.latency_ms === 'number') ? ` (${m.reachable ? m.latency_ms + 'ms ⚡' : m.status})` : '';
+      return `<option value="${name}" ${name === selectedVal ? 'selected' : ''}>${name}${lat}</option>`;
+    }).join('');
+
+    primarySel.innerHTML = buildOpts(prevPrimary);
+    fallbackSel.innerHTML = buildOpts(prevFallback);
+  }
+
+  function selectModelChoice(name) {
+    const primarySel = document.getElementById('geminiModelInput');
+    if (primarySel) primarySel.value = name;
+    document.getElementById('geminiTestResult').textContent = `Selected ${name} as Primary Model (click Save All Settings to persist).`;
+  }
+
+  function applyFastestModel() {
+    if (fastestDiscoveredModel) selectModelChoice(fastestDiscoveredModel);
+  }
+
+  async function loadLiveModels() {
+    const out = document.getElementById('geminiTestResult');
+    out.textContent = 'Fetching live models from Gemini...';
+    const resp = await fetch('/settings/gemini-models/', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCookie('csrftoken') },
+      body: JSON.stringify({ api_key: document.getElementById('geminiApiKeyInput').value })
+    });
+    const d = await resp.json();
+    if (d.success) {
+      populateModelDropdowns(d.models);
+      out.textContent = `Loaded ${d.models.length} live Gemini models into selectors.`;
+    } else {
+      out.textContent = 'Failed: ' + (d.error || 'Error');
+    }
+  }
+
+  async function testGeminiKey() {
+    const out = document.getElementById('geminiTestResult');
+    const btn = document.getElementById('testGeminiBtn');
+    const benchBox = document.getElementById('geminiModelBenchBox');
+    const benchList = document.getElementById('geminiBenchList');
+    const fastestBtn = document.getElementById('useFastestBtn');
+    btn.disabled = true;
+    out.textContent = 'Benchmarking live Gemini models...';
+    try {
+      const resp = await fetch('/settings/test-gemini/', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCookie('csrftoken') },
+        body: JSON.stringify({
+          api_key: document.getElementById('geminiApiKeyInput').value,
+          model: document.getElementById('geminiModelInput').value
+        })
+      });
+      const d = await resp.json();
+      if (d.models) populateModelDropdowns(d.models);
+      benchBox.classList.remove('d-none');
+
+      const tested = (d.benchmarks || []).sort((a, b) => (a.reachable === b.reachable ? a.latency_ms - b.latency_ms : (a.reachable ? -1 : 1)));
+      benchList.innerHTML = tested.map(b => {
+        const cls = b.reachable ? 'text-success border-success' : 'text-warning border-warning';
+        const label = b.reachable ? `${b.latency_ms}ms ⚡` : b.status;
+        return `<button type="button" onclick="selectModelChoice('${b.name}')" class="btn btn-sm glass-pill px-2.5 py-1 ${cls}" style="font-size:0.74rem;">
+          <strong>${b.name}</strong> &bull; ${label}
+        </button>`;
+      }).join('');
+
+      if (d.fastest_model) {
+        fastestDiscoveredModel = d.fastest_model;
+        fastestBtn.classList.remove('d-none');
+        fastestBtn.textContent = `Pick Fastest (${d.fastest_model})`;
+      }
+      out.textContent = d.success ? (d.message || 'Connected!') : ('Failed: ' + (d.error || 'Error'));
+    } finally {
+      btn.disabled = false;
+    }
+  }
+</script>
+{% endblock %}

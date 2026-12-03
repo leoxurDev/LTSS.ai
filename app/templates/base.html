@@ -51,18 +51,24 @@
   </script>
   <!-- FontAwesome Icons -->
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
-  <!-- Marked for Markdown rendering -->
-  <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
-  <!-- Mermaid.js for Architecture & Flow diagrams -->
-  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+  <!-- Marked for Markdown rendering (local bundle with CDN fallback) -->
+  <script src="/static/js/marked.min.js"></script>
+  <script>if (typeof marked === 'undefined') { document.write('<script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"><\/script>'); }</script>
+  <!-- Mermaid.js for Architecture & Flow diagrams (local bundle with CDN fallback) -->
+  <script src="/static/js/mermaid.min.js"></script>
+  <script>if (typeof mermaid === 'undefined') { document.write('<script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"><\/script>'); }</script>
   <script>
-    mermaid.initialize({
-      startOnLoad: false,
-      theme: 'neutral',
-      securityLevel: 'loose',
-      suppressErrorRendering: true,
-      logLevel: 'error'
-    });
+    if (typeof mermaid !== 'undefined') {
+      mermaid.initialize({
+        startOnLoad: false,
+        theme: 'neutral',
+        securityLevel: 'loose',
+        suppressErrorRendering: true,
+        logLevel: 'error',
+        flowchart: { useMaxWidth: true, htmlLabels: true, curve: 'basis' },
+        sequence: { useMaxWidth: true }
+      });
+    }
   </script>
   <style>
     /* Apple SF Pro font smoothing and sleek scrollbars */
@@ -214,30 +220,34 @@
             <div class="flex items-center space-x-2">
               <span class="text-xl font-bold tracking-tight text-slate-900">LTSS<span class="text-transparent bg-clip-text bg-gradient-to-r from-brand-600 to-purple-600">.ai</span></span>
               <span class="hidden sm:inline-flex items-center px-2.5 py-0.5 text-[11px] font-semibold text-brand-700 bg-brand-50/90 rounded-full border border-brand-200/80 shadow-xs">
-                <i class="fa-solid fa-sparkles mr-1 text-[10px] text-brand-500"></i> Multimodal SUD &amp; SOP
+                <i class="fa-solid fa-sparkles mr-1 text-[10px] text-brand-500"></i> Technical Knowledge &amp; SOP
               </span>
             </div>
           </a>
           
           <div class="hidden md:flex ml-8 space-x-1.5">
             <a href="/" class="px-3.5 py-2 text-xs font-semibold rounded-xl text-slate-700 hover:text-brand-600 hover:bg-white/80 transition-all flex items-center space-x-1.5">
-              <i class="fa-solid fa-layer-group text-slate-400"></i>
-              <span>Applications</span>
+              <i class="fa-solid fa-house text-slate-400"></i>
+              <span>Workspaces</span>
             </a>
+            {% if user and (user.role in ['admin', 'lead']) %}
             <a href="/settings" class="px-3.5 py-2 text-xs font-semibold rounded-xl text-slate-700 hover:text-brand-600 hover:bg-white/80 transition-all flex items-center space-x-1.5">
               <i class="fa-solid fa-sliders text-slate-400"></i>
-              <span>Gemini &amp; SMTP Settings</span>
+              <span>Settings &amp; Roles</span>
             </a>
+            {% endif %}
           </div>
         </div>
 
         <!-- User Profile Pill & Actions -->
         <div class="flex items-center space-x-3">
           {% if user %}
-          <div class="flex items-center space-x-2.5 pl-3 pr-2 py-1.5 rounded-full bg-white/70 border border-white/80 shadow-xs">
+          <div class="flex items-center space-x-2.5 pl-3 pr-2 py-1.5 rounded-full bg-white/75 border border-white/80 shadow-xs">
             <div class="text-right hidden sm:block leading-tight">
               <div class="text-xs font-bold text-slate-800">{{ user.full_name or user.username }}</div>
-              <div class="text-[10px] text-slate-400 capitalize font-medium">{{ user.role }}</div>
+              <div class="text-[10px] font-semibold {% if user.role == 'readonly' %}text-amber-600{% elif user.role == 'sme' %}text-emerald-600{% elif user.role == 'sre' %}text-sky-600{% else %}text-brand-600{% endif %}">
+                {{ user.role_label or (user.role|upper) }}
+              </div>
             </div>
             <div class="w-8 h-8 rounded-full bg-gradient-to-tr from-slate-200 to-slate-100 flex items-center justify-center text-slate-700 font-bold text-xs border border-white shadow-xs">
               {{ (user.username or 'A')[0].upper() }}
@@ -304,6 +314,215 @@
         setTimeout(() => toast.remove(), 300);
       }, 3500);
     }
+
+    // Shared Client-side Mermaid Sanitizer & Renderer
+    function cleanMermaidLabelClient(text) {
+      if (!text) return '""';
+      let t = text.trim();
+      if ((t.startsWith('"') && t.endsWith('"')) || (t.startsWith("'") && t.endsWith("'"))) {
+        t = t.slice(1, -1).trim();
+      }
+      const clean = t.replace(/"/g, "'");
+      return `"${clean}"`;
+    }
+
+    window.sanitizeMermaidClient = function(code, stripSubgraphs = false) {
+      if (!code) return '';
+      const lines = code.trim().split('\n');
+      const filtered = lines.filter(l => !l.trim().startsWith('```'));
+      if (!filtered.length) return '';
+
+      const frontmatterLines = [];
+      const contentLines = [];
+      let inFm = false;
+
+      for (let i = 0; i < filtered.length; i++) {
+        const trimmed = filtered[i].trim();
+        if (i === 0 && trimmed === '---') {
+          inFm = true;
+          frontmatterLines.push(filtered[i]);
+          continue;
+        }
+        if (inFm) {
+          frontmatterLines.push(filtered[i]);
+          if (trimmed === '---') inFm = false;
+          continue;
+        }
+        contentLines.push(filtered[i]);
+      }
+
+      if (inFm) {
+        contentLines.unshift(...frontmatterLines);
+        frontmatterLines.length = 0;
+      }
+
+      const firstLine = contentLines.find(l => l.trim() && !l.trim().startsWith('%%'))?.trim() || '';
+      const knownHeaders = ["graph", "flowchart", "sequenceDiagram", "classDiagram", "stateDiagram", "stateDiagram-v2", "erDiagram", "gantt", "pie", "gitGraph"];
+      const isGraph = firstLine.startsWith('graph') || firstLine.startsWith('flowchart');
+      const isSequence = firstLine.startsWith('sequenceDiagram');
+
+      if (!knownHeaders.some(h => firstLine.startsWith(h))) {
+        contentLines.unshift('flowchart TD');
+      }
+
+      const sanitized = [];
+      let seenHeader = false;
+      let sgIdx = 0;
+
+      for (let line of contentLines) {
+        const trimmed = line.trim();
+        if (!trimmed || trimmed.startsWith('%%')) {
+          sanitized.push(line);
+          continue;
+        }
+        if (knownHeaders.some(h => trimmed.startsWith(h))) {
+          if (seenHeader) continue;
+          seenHeader = true;
+          if (trimmed.startsWith('graph') || trimmed.startsWith('flowchart')) {
+            const parts = trimmed.split(/\s+/);
+            if (parts.length === 1) {
+              sanitized.push(parts[0] + ' TD');
+              continue;
+            }
+          }
+          sanitized.push(line);
+          continue;
+        }
+
+        if (isGraph) {
+          if (/^\s*subgraph\s+/i.test(line)) {
+            if (stripSubgraphs) continue;
+            const mSg = line.match(/^(\s*)subgraph\s+(.+)$/i);
+            if (mSg) {
+              const title = mSg[2].trim();
+              if (!title.includes('[')) {
+                sgIdx++;
+                sanitized.push(`${mSg[1]}subgraph SG_${sgIdx}[${cleanMermaidLabelClient(title)}]`);
+              } else {
+                sanitized.push(line);
+              }
+              continue;
+            }
+          }
+          if (trimmed === 'end' && stripSubgraphs) {
+            continue;
+          }
+          if (trimmed === 'end') {
+            sanitized.push(line);
+            continue;
+          }
+
+          let pl = line;
+          pl = pl.replace(/^(\s*)([A-Za-z0-9_ -]+)(\[|\(|\x7b\x7b)(.+)$/, (m, indent, nid, br, rest) => {
+            const cleanId = nid.trim().replace(/[\s\-\.]+/g, '_');
+            return `${indent}${cleanId}${br}${rest}`;
+          });
+
+          pl = pl.replace(/(\s+)->(\s+)/g, '$1-->$2');
+          pl = pl.replace(/([A-Za-z0-9_]+)\(\(\((.*?)\)\)\)/g, (m, nid, t) => `${nid}(((${cleanMermaidLabelClient(t)})))`);
+          pl = pl.replace(/([A-Za-z0-9_]+)\(\((.*?)\)\)/g, (m, nid, t) => `${nid}((${cleanMermaidLabelClient(t)}))`);
+          pl = pl.replace(/([A-Za-z0-9_]+)\(\[(.*?)\]\)/g, (m, nid, t) => `${nid}([${cleanMermaidLabelClient(t)}])`);
+          pl = pl.replace(/([A-Za-z0-9_]+)\[\((.*?)\)\]/g, (m, nid, t) => `${nid}[(${cleanMermaidLabelClient(t)})]`);
+          pl = pl.replace(/([A-Za-z0-9_]+)\[\[(.*?)\]\]/g, (m, nid, t) => `${nid}[[${cleanMermaidLabelClient(t)}]]`);
+          pl = pl.replace(/([A-Za-z0-9_]+)\x7b\x7b(.*?)\x7d\x7d/g, (m, nid, t) => nid + '\x7b\x7b ' + cleanMermaidLabelClient(t) + ' \x7d\x7d');
+          pl = pl.replace(/([A-Za-z0-9_]+)\[(?!\(|\[)([^\]\n]+)\]/g, (m, nid, text) => `${nid}[${cleanMermaidLabelClient(text)}]`);
+          pl = pl.replace(/(?<![\(\[])([A-Za-z0-9_]+)\((?!\(|\[)([^\(\)\[\]\n]+)\)/g, (m, nid, text) => `${nid}(${cleanMermaidLabelClient(text)})`);
+          pl = pl.replace(/(--+>|==+>|-\.+->|---+)\|([^|\n]+)\|/g, (m, arrow, text) => `${arrow}|${cleanMermaidLabelClient(text)}|`);
+          sanitized.push(pl.replace(/;+$/, ''));
+        } else if (isSequence) {
+          let pl = line.replace(/-{3,}>>/g, '-->>').replace(/-{3,}>/g, '-->');
+          const mPart = pl.match(/^(\s*participant\s+)([A-Za-z0-9_]+)(\s+as\s+.+)?$/);
+          if (!mPart && pl.trim().startsWith("participant ")) {
+            const parts = pl.trim().split(/\s+/, 2);
+            if (parts.length >= 2 && !pl.includes(" as ")) {
+              const alias = parts[1].replace(/[^A-Za-z0-9_]/g, '_');
+              pl = `    participant ${alias} as ${cleanMermaidLabelClient(parts[1])}`;
+            }
+          }
+          sanitized.push(pl);
+        } else {
+          sanitized.push(line);
+        }
+      }
+
+      const result = [];
+      if (frontmatterLines.length) result.push(...frontmatterLines);
+      result.push(...sanitized);
+      return result.join('\n');
+    };
+
+    let globalMermaidCounter = 0;
+    window.renderMermaidInRoot = async function(rootSelector) {
+      if (typeof mermaid === 'undefined') return;
+      const root = typeof rootSelector === 'string' ? document.querySelector(rootSelector) : (rootSelector || document);
+      if (!root) return;
+
+      const blocks = root.querySelectorAll('pre code.language-mermaid, pre code.mermaid');
+      for (const block of blocks) {
+        const parent = block.parentElement;
+        if (!parent || parent.dataset.mermaidProcessed) continue;
+        parent.dataset.mermaidProcessed = 'true';
+
+        const rawCode = block.textContent.trim();
+        const candidates = [
+          window.sanitizeMermaidClient(rawCode, false),
+          window.sanitizeMermaidClient(rawCode, true),
+          rawCode
+        ];
+
+        const container = document.createElement('div');
+        container.className = 'mermaid-container my-6 flex flex-col items-center bg-white/95 p-5 rounded-2xl border border-slate-200 shadow-sm overflow-x-auto';
+        parent.replaceWith(container);
+
+        let renderedSvg = null;
+        let lastErr = null;
+
+        for (const candidateCode of candidates) {
+          if (!candidateCode) continue;
+          const diagramId = 'mermaid-svg-' + (++globalMermaidCounter) + '-' + Math.floor(Math.random() * 10000);
+          try {
+            if (typeof mermaid.parse === 'function') {
+              await mermaid.parse(candidateCode);
+            }
+            const res = await mermaid.render(diagramId, candidateCode);
+            const svg = res && res.svg ? res.svg : '';
+            if (!svg || svg.includes('Syntax error in text') || svg.includes('class="error-icon"') || svg.includes('class="error-text"')) {
+              throw new Error('Mermaid error icon returned');
+            }
+            renderedSvg = svg;
+            break;
+          } catch (err) {
+            lastErr = err;
+            const strayErr = document.getElementById('d' + diagramId);
+            if (strayErr) strayErr.remove();
+            document.querySelectorAll('svg[id^="dmermaid"]').forEach(el => el.remove());
+          }
+        }
+
+        if (renderedSvg) {
+          container.innerHTML = renderedSvg;
+          const svgEl = container.querySelector('svg');
+          if (svgEl) {
+            svgEl.style.maxWidth = '100%';
+            svgEl.style.height = 'auto';
+          }
+        } else {
+          console.warn('Mermaid fallback triggered:', lastErr);
+          const displayCode = candidates[0] || rawCode;
+          container.className = 'my-6 rounded-2xl border border-slate-200 bg-slate-50 p-4 shadow-sm';
+          container.innerHTML = `
+            <div class="flex items-center justify-between mb-2">
+              <span class="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700">
+                <i class="fa-solid fa-diagram-project text-brand-600"></i>
+                <span>Architecture Blueprint Diagram</span>
+              </span>
+              <span class="text-[11px] text-slate-400 font-mono bg-white px-2 py-0.5 rounded border border-slate-200">Mermaid Source</span>
+            </div>
+            <pre class="bg-slate-900 p-3 rounded-xl text-xs font-mono text-slate-100 overflow-x-auto"><code>${displayCode.replace(/</g, '&lt;').replace(/>/g, '&gt;')}</code></pre>
+          `;
+        }
+      }
+    };
   </script>
   {% block extra_scripts %}{% endblock %}
 </body>

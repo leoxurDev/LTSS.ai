@@ -1,0 +1,68 @@
+{% extends "core/base.html" %}
+{% block title %}SME Approval Review — {{ document.title }}{% endblock %}
+
+{% block content %}
+<div class="d-grid gap-3 gap-md-4">
+  <section class="glass-panel">
+    <div class="d-flex flex-column flex-md-row align-items-start align-items-md-center justify-content-between gap-2">
+      <div>
+        <span class="badge glass-pill px-2.5 py-1 mb-2" style="color: var(--accent);">SME Review Portal</span>
+        <h1 class="fw-bold mb-1" style="font-size: var(--font-title);">{{ document.title }}</h1>
+        <p class="text-muted-adaptive mb-0 small">
+          Version v{{ document.version }} &bull; Reviewer: {{ approval.sme_name }} ({{ approval.sme_email }}) &bull; Status: <strong>{{ approval.get_status_display }}</strong>
+        </p>
+      </div>
+      <a href="/documents/{{ document.id }}/export/pdf/" class="btn btn-sm btn-glass-ghost watch-full-btn">Download PDF</a>
+    </div>
+
+    {% if submitted %}
+    <div class="alert alert-success py-2 px-3 rounded-3 mt-3 mb-0 small">
+      Thank you! Your review decision ({{ approval.get_status_display }}) has been recorded.
+    </div>
+    {% endif %}
+  </section>
+
+  {% if diff_html %}
+  <section class="glass-panel">
+    <h5 class="fw-bold mb-2">Recent Revision Diff</h5>
+    {{ diff_html|safe }}
+  </section>
+  {% endif %}
+
+  <section class="glass-panel">
+    <textarea id="smeRawMarkdown" class="d-none">{{ document.content }}</textarea>
+    <div id="smeRenderedDoc" class="markdown-body"></div>
+  </section>
+
+  <section class="glass-panel">
+    <h5 class="fw-bold mb-3">Submit Review Decision</h5>
+    <form method="post" class="d-grid gap-3">
+      {% csrf_token %}
+      <div>
+        <label class="form-label small fw-semibold">Review Comments</label>
+        <textarea name="comments" rows="3" class="form-control glass-input" placeholder="Optional technical feedback or approval notes...">{{ approval.comments }}</textarea>
+      </div>
+      <div class="d-flex flex-wrap gap-2">
+        <button type="submit" name="action" value="approve" class="btn btn-glass-primary watch-full-btn">
+          Approve Document
+        </button>
+        <button type="submit" name="action" value="changes_requested" class="btn btn-glass-ghost text-warning watch-full-btn">
+          Request Revisions
+        </button>
+      </div>
+    </form>
+  </section>
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+  function renderSmeDoc() {
+    const raw = document.getElementById('smeRawMarkdown')?.value;
+    const target = document.getElementById('smeRenderedDoc');
+    if (target && raw) window.renderMarkdownAndMermaid(raw, target);
+  }
+  document.addEventListener('DOMContentLoaded', renderSmeDoc);
+  document.addEventListener('ltss:theme-changed', renderSmeDoc);
+</script>
+{% endblock %}

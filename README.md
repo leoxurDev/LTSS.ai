@@ -6,12 +6,9 @@ An enterprise-ready AI tool built with **FastAPI**, **Google Gemini 1.5/2.0 API*
 
 ## 🌟 Key Features
 
-### 1. Simple & Secure Authentication
-- User authentication with username and password.
-- Session cookie management.
-- Default administrator credentials:
-  - **Username:** `admin`
-  - **Password:** `admin123`
+### 1. Django Authentication & Superuser Admin
+- Powered by Django Auth & Role Profiles (`Tech Lead`, `SRE`, `SME`, `Read-Only User`, `Administrator`).
+- No default or demo credentials — initialize a Superuser via `./venv/bin/python manage.py createsuperuser` or `/setup-superuser/` on first launch, then manage users and compressed DB assets at `/admin/`.
 
 ### 2. Multi-tier Hierarchy: Applications & Sessions
 - **Applications:** Group enterprise systems (e.g., Core Banking System, Payment Gateway, Claims Engine).
@@ -80,14 +77,15 @@ Run the startup script from the root directory:
 Or run manually with the virtual environment:
 ```bash
 source venv/bin/activate
-uvicorn main:app --host 0.0.0.0 --port 8000 --reload
+python manage.py migrate
+python manage.py createsuperuser
+python manage.py runserver 0.0.0.0:8000
 ```
 
 ### 2. Access the Tool in Your Browser
-- Open: [http://localhost:8000](http://localhost:8000)
-- Sign in with:
-  - **Username:** `admin`
-  - **Password:** `admin123`
+- Open: [http://localhost:8000/](http://localhost:8000/)
+- Django Superuser Admin: [http://localhost:8000/admin/](http://localhost:8000/admin/)
+- Sign in with your superuser account (or create one on first launch at `/setup-superuser/`).
 
 ### 3. Configure Gemini API Key & SMTP Settings
 1. Navigate to **"Gemini & SMTP Settings"** in the top navigation bar (or visit [http://localhost:8000/settings](http://localhost:8000/settings)).

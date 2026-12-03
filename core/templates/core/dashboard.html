@@ -1,0 +1,161 @@
+{% extends "core/base.html" %}
+{% block title %}Workspaces Home — LTSS.ai{% endblock %}
+
+{% block content %}
+<div x-data="{ query: '' }" class="d-grid gap-3 gap-md-4">
+
+  <!-- Minimal Hero Header -->
+  <section class="glass-panel">
+    <div class="d-flex flex-column flex-md-row align-items-start align-items-md-center justify-content-between gap-3">
+      <div>
+        <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
+          <span class="badge glass-pill px-2.5 py-1" style="color: var(--accent); font-size: 0.72rem;">{{ perms.role_label }}</span>
+          {% if stats.orig_mb > 0 %}
+          <span class="badge glass-pill px-2.5 py-1 text-success" style="font-size: 0.72rem;">
+            DB Compressed: {{ stats.comp_mb }} MB / {{ stats.orig_mb }} MB ({{ stats.saved_pct }}% saved)
+          </span>
+          {% endif %}
+        </div>
+        <h1 class="fw-bold mb-1" style="font-size: var(--font-title);">Workspaces</h1>
+        <p class="text-muted-adaptive mb-0 hide-on-watch" style="font-size: 0.88rem;">
+          Upload videos compressed into SQLite, extract transcripts, generate technical SOPs, and synthesize relevant-topic TUDs.
+        </p>
+      </div>
+
+      <div class="d-flex flex-wrap align-items-center gap-2 w-100 w-md-auto justify-content-md-end">
+        <input type="search" x-model="query" placeholder="Filter workspaces..."
+               class="form-control form-control-sm glass-input" style="max-width: 240px;">
+        {% if perms.can_create_workspace %}
+        <button type="button" class="btn btn-glass-primary watch-full-btn d-inline-flex align-items-center gap-1.5"
+                data-bs-toggle="modal" data-bs-target="#newWorkspaceModal">
+          <i data-lucide="plus" style="width: 15px; height: 15px;"></i>
+          <span>New Workspace</span>
+        </button>
+        {% endif %}
+      </div>
+    </div>
+  </section>
+
+  <!-- Adaptive Telemetry Strip -->
+  <section class="adaptive-grid-stats">
+    <div class="glass-panel py-2.5 px-3">
+      <div class="text-muted-adaptive" style="font-size: 0.72rem;">Workspaces</div>
+      <div class="fw-bold" style="font-size: 1.25rem;">{{ stats.workspaces }}</div>
+    </div>
+    <div class="glass-panel py-2.5 px-3">
+      <div class="text-muted-adaptive" style="font-size: 0.72rem;">Sessions</div>
+      <div class="fw-bold" style="font-size: 1.25rem;">{{ stats.sessions }}</div>
+    </div>
+    <div class="glass-panel py-2.5 px-3">
+      <div class="text-muted-adaptive" style="font-size: 0.72rem;">Docs (TUD/SOP)</div>
+      <div class="fw-bold" style="font-size: 1.25rem;">{{ stats.documents }}</div>
+    </div>
+    <div class="glass-panel py-2.5 px-3 hide-on-watch">
+      <div class="text-muted-adaptive" style="font-size: 0.72rem;">DB Space Saved</div>
+      <div class="fw-bold text-success" style="font-size: 1.25rem;">{{ stats.saved_pct }}%</div>
+    </div>
+  </section>
+
+  <!-- Guided Workflow Strip (Hidden on Smartwatch for crisp glanceability) -->
+  <section class="glass-panel py-2.5 hide-on-watch">
+    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 small text-secondary-adaptive">
+      <span><strong>1.</strong> Open Workspace</span>
+      <span>&rarr;</span>
+      <span><strong>2.</strong> Upload Video (Compressed in DB)</span>
+      <span>&rarr;</span>
+      <span><strong>3.</strong> Transcript &amp; Technical SOP</span>
+      <span>&rarr;</span>
+      <span><strong>4.</strong> Filter Relevant Topics &rarr; TUD + SME Approval</span>
+    </div>
+  </section>
+
+  <!-- Adaptive Workspace Cards Grid -->
+  {% if workspaces %}
+  <section class="adaptive-grid-cards">
+    {% for ws in workspaces %}
+    <div class="glass-panel glass-card-interactive d-flex flex-column justify-content-between gap-3"
+         x-show="!query || '{{ ws.name|escapejs }} {{ ws.domain|escapejs }}'.toLowerCase().includes(query.toLowerCase())">
+      <div>
+        <div class="d-flex align-items-center justify-content-between gap-2 mb-2">
+          <span class="badge glass-pill px-2.5 py-1" style="font-size: 0.7rem; color: var(--accent);">
+            {{ ws.domain }}
+          </span>
+          <span class="text-muted-adaptive" style="font-size: 0.72rem;">
+            {{ ws.sessions.count }} session{{ ws.sessions.count|pluralize }}
+          </span>
+        </div>
+        <h2 class="fw-bold mb-1" style="font-size: var(--font-subtitle);">{{ ws.name }}</h2>
+        <p class="text-muted-adaptive mb-0 hide-on-watch" style="font-size: 0.8rem;">
+          {{ ws.description|default:"Knowledge workspace for compressed video transcripts, technical SOPs, and filtered TUD architecture docs."|truncatechars:120 }}
+        </p>
+      </div>
+
+      <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 pt-2 border-top border-secondary border-opacity-10">
+        <a href="/workspaces/{{ ws.id }}/" class="btn btn-glass-primary watch-full-btn btn-sm d-inline-flex align-items-center gap-1.5">
+          <span>Open Workspace</span>
+          <i data-lucide="arrow-right" style="width: 14px; height: 14px;"></i>
+        </a>
+        {% if perms.can_create_workspace %}
+        <form method="post" action="/workspaces/{{ ws.id }}/delete/" onsubmit="return confirm('Delete workspace {{ ws.name|escapejs }} and all its compressed media?');">
+          {% csrf_token %}
+          <button type="submit" class="btn btn-sm btn-glass-ghost text-danger px-2" title="Delete Workspace">
+            <i data-lucide="trash-2" style="width: 14px; height: 14px;"></i>
+          </button>
+        </form>
+        {% endif %}
+      </div>
+    </div>
+    {% endfor %}
+  </section>
+  {% else %}
+  <div class="glass-panel text-center py-5">
+    <p class="text-muted-adaptive mb-3">No workspaces yet. Create your first workspace to begin uploading recordings and synthesizing technical documentation.</p>
+    {% if perms.can_create_workspace %}
+    <button type="button" class="btn btn-glass-primary" data-bs-toggle="modal" data-bs-target="#newWorkspaceModal">
+      + Create Workspace
+    </button>
+    {% endif %}
+  </div>
+  {% endif %}
+</div>
+
+{% if perms.can_create_workspace %}
+<div class="modal fade" id="newWorkspaceModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content glass-modal">
+      <div class="modal-header border-bottom border-secondary border-opacity-10">
+        <h5 class="modal-title fw-bold">Create Workspace</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <form method="post" action="/workspaces/create/">
+        {% csrf_token %}
+        <div class="modal-body d-grid gap-3">
+          <div>
+            <label class="form-label small fw-semibold">Workspace Name *</label>
+            <input type="text" name="name" required class="form-control glass-input" placeholder="e.g. Payments Settlement Platform">
+          </div>
+          <div class="row g-2">
+            <div class="col-12 col-sm-6">
+              <label class="form-label small fw-semibold">Domain</label>
+              <input type="text" name="domain" value="General Enterprise" class="form-control glass-input">
+            </div>
+            <div class="col-12 col-sm-6">
+              <label class="form-label small fw-semibold">Default SME Email</label>
+              <input type="email" name="sme_default_email" class="form-control glass-input" placeholder="sme@company.com">
+            </div>
+          </div>
+          <div>
+            <label class="form-label small fw-semibold">Description</label>
+            <textarea name="description" rows="2" class="form-control glass-input" placeholder="Scope of sessions, services, and TUD objectives"></textarea>
+          </div>
+        </div>
+        <div class="modal-footer border-top border-secondary border-opacity-10">
+          <button type="button" class="btn btn-glass-ghost btn-sm" data-bs-dismiss="modal">Cancel</button>
+          <button type="submit" class="btn btn-glass-primary btn-sm">Create Workspace</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+{% endif %}
+{% endblock %}

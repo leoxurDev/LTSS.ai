@@ -1,0 +1,576 @@
+{% extends "core/base.html" %}
+{% block title %}{{ session.name }} — Session — LTSS.ai{% endblock %}
+
+{% block content %}
+<div class="d-grid gap-3 gap-md-4"
+     x-data="{
+       tab: (new URLSearchParams(window.location.search).get('tab') === 'sop') ? 'sop' :
+            ((new URLSearchParams(window.location.search).get('tab') === 'revisions') ? 'revisions' : 'transcript'),
+       editTranscript: false,
+       rawTranscriptMode: false,
+       editSop: false,
+       rawSopMode: false,
+       copilotOpen: false,
+       copilotBusy: false,
+       copilotDocId: {% if sop_doc %}{{ sop_doc.id }}{% elif transcript_doc %}{{ transcript_doc.id }}{% else %}0{% endif %},
+       copilotInstruction: '',
+       copilotReply: '',
+       cinemaSplit: false
+     }">
+
+  <!-- Top Glass Header -->
+  <section class="glass-panel">
+    <div class="d-flex flex-column flex-xl-row align-items-start align-items-xl-center justify-content-between gap-3">
+      <div>
+        <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
+          <a href="/workspaces/{{ workspace.id }}/" class="badge glass-pill text-decoration-none px-2 py-1" style="font-size: 0.72rem;">
+            &larr; {{ workspace.name }}
+          </a>
+          <span class="badge glass-pill px-2.5 py-1" style="color: var(--accent); font-size: 0.72rem;">{{ session.get_status_display }}</span>
+          {% if session.compressed_size_bytes > 0 %}
+          <span class="badge glass-pill px-2.5 py-1 text-success" style="font-size: 0.72rem;">
+            DB Compressed: {{ session.compressed_size_bytes|filesizeformat }} (from {{ session.original_size_bytes|filesizeformat }}, {{ session.storage_savings_percent }}% saved)
+          </span>
+          {% endif %}
+        </div>
+        <h1 class="fw-bold mb-1" style="font-size: var(--font-title);">{{ session.name }}</h1>
+        <p class="text-muted-adaptive mb-0 hide-on-watch" style="font-size: 0.82rem;">
+          {{ session.get_source_type_display }} &bull; Duration: {{ session.duration }} &bull; SME: {{ session.sme_name|default:"Unassigned" }}
+        </p>
+      </div>
+
+      <div class="d-flex flex-wrap align-items-center gap-2 w-100 w-xl-auto justify-content-xl-end">
+        {% if perms.can_upload_video %}
+        <button type="button" class="btn btn-sm btn-glass-ghost watch-full-btn" data-bs-toggle="modal" data-bs-target="#uploadSessionMediaModal">
+          Upload / Replace Video
+        </button>
+        {% endif %}
+        {% if perms.can_process_ai %}
+        <button type="button" onclick="startSessionAi({{ session.id }})" id="extractBtn" class="btn btn-sm btn-glass-primary watch-full-btn">
+          Extract Transcript
+        </button>
+        {% endif %}
+        {% if perms.can_generate_sop %}
+        <form method="post" action="/sessions/{{ session.id }}/generate-sop/" class="d-inline">
+          {% csrf_token %}
+          <button type="submit" class="btn btn-sm btn-glass-ghost watch-full-btn">
+            Generate Technical SOP
+          </button>
+        </form>
+        {% endif %}
+        {% if perms.can_use_copilot and transcript_doc or perms.can_use_copilot and sop_doc %}
+        <button type="button" @click="copilotOpen = !copilotOpen" class="btn btn-sm btn-glass-ghost hide-on-watch">
+          AI Copilot
+        </button>
+        {% endif %}
+        {% if primary_media %}
+        <button type="button" @click="cinemaSplit = !cinemaSplit" class="btn btn-sm btn-glass-ghost d-none d-lg-inline-flex">
+          <span x-text="cinemaSplit ? 'Exit Split View' : 'Theater Split'"></span>
+        </button>
+        {% endif %}
+      </div>
+    </div>
+
+    {% if session.error_message %}
+    <div class="alert alert-warning py-2 px-3 rounded-3 mt-3 mb-0 small">{{ session.error_message }}</div>
+    {% endif %}
+
+    <!-- Live Ingestion / Extraction Monitor -->
+    <div id="progressBox" class="mt-3 p-3 rounded-3 glass-pill border-0 {% if session.status != 'processing' and session.status != 'uploading' %}d-none{% endif %}">
+      <div class="d-flex justify-content-between small fw-semibold mb-1">
+        <span id="progStage">Processing...</span>
+        <span id="progPct">0%</span>
+      </div>
+      <div class="progress" style="height: 6px;">
+        <div id="progBar" class="progress-bar bg-primary" style="width: 10%;"></div>
+      </div>
+      <div id="progDetails" class="text-muted-adaptive mt-1" style="font-size: 0.74rem;">Preparing compressed DB media...</div>
+    </div>
+
+    <!-- Tab Bar -->
+    <div class="d-flex flex-wrap gap-2 mt-3 pt-3 border-top border-secondary border-opacity-10">
+      <button type="button" @click="tab='transcript'; $nextTick(renderSessionDocs)"
+              :class="tab==='transcript' ? 'btn-glass-primary' : 'btn-glass-ghost'" class="btn btn-sm">
+        Transcript
+      </button>
+      <button type="button" @click="tab='sop'; $nextTick(renderSessionDocs)"
+              :class="tab==='sop' ? 'btn-glass-primary' : 'btn-glass-ghost'" class="btn btn-sm">
+        Technical SOP{% if sop_doc %} v{{ sop_doc.version }}{% endif %}
+      </button>
+      <button type="button" @click="tab='frames'"
+              :class="tab==='frames' ? 'btn-glass-primary' : 'btn-glass-ghost'" class="btn btn-sm">
+        DB Frames ({{ frames.count }})
+      </button>
+      <button type="button" @click="tab='revisions'"
+              :class="tab==='revisions' ? 'btn-glass-primary' : 'btn-glass-ghost'" class="btn btn-sm">
+        Revisions ({{ revisions.count }})
+      </button>
+    </div>
+  </section>
+
+  <!-- Main Workspace Layout (Scales from Single-Col Watch to Dual Theater Split) -->
+  <div :class="cinemaSplit ? 'theater-split editor-dual' : 'd-grid gap-3'">
+
+    {% if primary_media %}
+    <section class="glass-panel" x-show="cinemaSplit || tab==='frames' || tab==='transcript'">
+      <div class="d-flex justify-content-between align-items-center mb-2">
+        <span class="small fw-bold">DB-Compressed Video Stream</span>
+        <span class="badge glass-pill px-2 py-1 text-success" style="font-size: 0.68rem;">
+          {{ primary_media.get_compression_method_display }}
+        </span>
+      </div>
+      <video controls preload="metadata" class="w-100 rounded-3 bg-black" style="max-height: 460px;">
+        <source src="/media/db/{{ primary_media.id }}/" type="{{ primary_media.mime_type }}">
+      </video>
+    </section>
+    {% endif %}
+
+    <!-- Right / Primary Document Pane -->
+    <div class="d-grid gap-3">
+      <!-- Transcript Tab -->
+      <section x-show="tab==='transcript'" class="glass-panel">
+        {% if transcript_doc %}
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 pb-3 mb-3 border-bottom border-secondary border-opacity-10 cq-stack">
+          <div class="d-flex align-items-center gap-2">
+            <span class="fw-bold">Master Transcript</span>
+            <span class="badge glass-pill px-2 py-1" style="color: var(--accent);">v{{ transcript_doc.version }}</span>
+          </div>
+          <div class="d-flex flex-wrap gap-2">
+            {% if perms.can_process_ai %}
+            <form method="post" action="/sessions/{{ session.id }}/refine-transcript/" class="d-inline">
+              {% csrf_token %}
+              <button type="submit" class="btn btn-sm btn-glass-ghost" title="Upgrade transcript prose & technical chapters via AI">
+                Refine Transcript
+              </button>
+            </form>
+            {% endif %}
+            {% if perms.can_generate_sop %}
+            <form method="post" action="/sessions/{{ session.id }}/generate-sop/" class="d-inline">
+              {% csrf_token %}
+              <button type="submit" class="btn btn-sm btn-glass-primary">Generate Technical SOP from Transcript</button>
+            </form>
+            {% endif %}
+            {% if perms.can_edit_docs %}
+            <button type="button" @click="editTranscript = !editTranscript; rawTranscriptMode = false; if(!editTranscript) $nextTick(renderSessionDocs)" class="btn btn-sm btn-glass-ghost">
+              <span x-text="editTranscript ? 'Done Editing' : 'Edit Inline'"></span>
+            </button>
+            {% endif %}
+            <div class="dropdown">
+              <button class="btn btn-sm btn-glass-ghost dropdown-toggle" type="button" data-bs-toggle="dropdown">Download</button>
+              <ul class="dropdown-menu dropdown-menu-end">
+                <li><a class="dropdown-item" href="/documents/{{ transcript_doc.id }}/export/docx/">Word (.docx)</a></li>
+                <li><a class="dropdown-item" href="/documents/{{ transcript_doc.id }}/export/pdf/">PDF (.pdf)</a></li>
+                <li><a class="dropdown-item" href="/documents/{{ transcript_doc.id }}/export/md/">Markdown (.md)</a></li>
+              </ul>
+            </div>
+          </div>
+        </div>
+
+        {% if perms.can_edit_docs %}
+        <div x-show="editTranscript" x-cloak>
+          <div class="rich-toolbar d-flex flex-wrap align-items-center justify-content-between gap-2">
+            <div x-show="!rawTranscriptMode">
+              <div class="d-flex flex-wrap align-items-center gap-1">
+                <button type="button" onclick="execDocFormat('transcriptRendered','formatBlock','H2')" class="btn btn-sm btn-glass-ghost py-0 px-2">H2</button>
+                <button type="button" onclick="execDocFormat('transcriptRendered','formatBlock','H3')" class="btn btn-sm btn-glass-ghost py-0 px-2">H3</button>
+                <button type="button" onclick="execDocFormat('transcriptRendered','bold')" class="btn btn-sm btn-glass-ghost py-0 px-2 fw-bold">B</button>
+                <button type="button" onclick="execDocFormat('transcriptRendered','italic')" class="btn btn-sm btn-glass-ghost py-0 px-2 fst-italic">I</button>
+                <button type="button" onclick="execDocFormat('transcriptRendered','insertUnorderedList')" class="btn btn-sm btn-glass-ghost py-0 px-2">&bull; List</button>
+                <button type="button" onclick="insertDocFlowchart('transcriptRendered')" class="btn btn-sm btn-glass-ghost py-0 px-2">+ Flowchart</button>
+              </div>
+            </div>
+            <button type="button" @click="toggleSessionSourceMode('transcript', $data)" class="btn btn-sm btn-glass-ghost py-0 px-2">
+              <span x-text="rawTranscriptMode ? 'Visual Mode' : 'Raw Markdown'"></span>
+            </button>
+          </div>
+        </div>
+        {% endif %}
+
+        <div x-show="!rawTranscriptMode">
+          <textarea id="transcriptRaw" class="d-none">{{ transcript_doc.content }}</textarea>
+          <div id="transcriptRendered" class="markdown-body rich-editor-surface" :contenteditable="editTranscript ? 'true' : 'false'"></div>
+        </div>
+
+        {% if perms.can_edit_docs %}
+        <div x-show="editTranscript" x-cloak>
+          <form method="post" action="/documents/{{ transcript_doc.id }}/update/" onsubmit="prepareSessionDocSave('transcript')" class="d-grid gap-2 mt-3 pt-3 border-top border-secondary border-opacity-10">
+            {% csrf_token %}
+            <textarea id="transcriptEditor" name="content" rows="16" x-show="rawTranscriptMode" class="form-control glass-input font-monospace" style="font-size:0.85rem;">{{ transcript_doc.content }}</textarea>
+            <div class="d-flex flex-wrap gap-2">
+              <input type="text" name="change_notes" value="Updated transcript" required class="form-control glass-input flex-grow-1">
+              <button type="submit" class="btn btn-glass-primary watch-full-btn">Save Transcript Revision</button>
+            </div>
+          </form>
+        </div>
+        {% endif %}
+        {% else %}
+        <div class="text-center py-4">
+          <p class="text-muted-adaptive mb-3">No transcript generated yet. Upload video media and run AI extraction.</p>
+          {% if perms.can_create_session %}
+          <form method="post" action="/sessions/{{ session.id }}/generate-demo/">
+            {% csrf_token %}
+            <button type="submit" class="btn btn-sm btn-glass-ghost">Populate Sample Architecture Data</button>
+          </form>
+          {% endif %}
+        </div>
+        {% endif %}
+      </section>
+
+      <!-- Technical SOP Tab -->
+      <section x-show="tab==='sop'" class="glass-panel">
+        {% if sop_doc %}
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 pb-3 mb-3 border-bottom border-secondary border-opacity-10 cq-stack">
+          <div class="d-flex align-items-center gap-2">
+            <span class="fw-bold">Technical SOP</span>
+            <span class="badge glass-pill px-2 py-1" style="color: var(--accent);">v{{ sop_doc.version }}</span>
+            <span class="badge glass-pill px-2 py-1">{{ sop_doc.get_status_display }}</span>
+          </div>
+          <div class="d-flex flex-wrap gap-2">
+            {% if perms.can_generate_sop %}
+            <form method="post" action="/sessions/{{ session.id }}/enrich-sop/" class="d-inline">
+              {% csrf_token %}
+              <button type="submit" class="btn btn-sm btn-glass-ghost" title="Deepen with CLI commands, assertions, error matrix & rollback runbook">
+                Enrich SOP with AI
+              </button>
+            </form>
+            {% endif %}
+            {% if perms.can_edit_docs %}
+            <button type="button" @click="editSop = !editSop; rawSopMode = false; if(!editSop) $nextTick(renderSessionDocs)" class="btn btn-sm btn-glass-ghost">
+              <span x-text="editSop ? 'Done Editing' : 'Edit Inline'"></span>
+            </button>
+            {% endif %}
+            {% if perms.can_request_approval %}
+            <button type="button" class="btn btn-sm btn-glass-primary" data-bs-toggle="modal" data-bs-target="#sopApprovalModal">
+              Request SME Approval
+            </button>
+            {% endif %}
+            <div class="dropdown">
+              <button class="btn btn-sm btn-glass-ghost dropdown-toggle" type="button" data-bs-toggle="dropdown">Download</button>
+              <ul class="dropdown-menu dropdown-menu-end">
+                <li><a class="dropdown-item" href="/documents/{{ sop_doc.id }}/export/docx/">Word (.docx)</a></li>
+                <li><a class="dropdown-item" href="/documents/{{ sop_doc.id }}/export/pdf/">PDF (.pdf)</a></li>
+                <li><a class="dropdown-item" href="/documents/{{ sop_doc.id }}/export/md/">Markdown (.md)</a></li>
+              </ul>
+            </div>
+          </div>
+        </div>
+
+        {% if perms.can_edit_docs %}
+        <div x-show="editSop" x-cloak>
+          <div class="rich-toolbar d-flex flex-wrap align-items-center justify-content-between gap-2">
+            <div x-show="!rawSopMode">
+              <div class="d-flex flex-wrap align-items-center gap-1">
+                <button type="button" onclick="execDocFormat('sopRendered','formatBlock','H1')" class="btn btn-sm btn-glass-ghost py-0 px-2">H1</button>
+                <button type="button" onclick="execDocFormat('sopRendered','formatBlock','H2')" class="btn btn-sm btn-glass-ghost py-0 px-2">H2</button>
+                <button type="button" onclick="execDocFormat('sopRendered','formatBlock','H3')" class="btn btn-sm btn-glass-ghost py-0 px-2">H3</button>
+                <button type="button" onclick="execDocFormat('sopRendered','bold')" class="btn btn-sm btn-glass-ghost py-0 px-2 fw-bold">B</button>
+                <button type="button" onclick="execDocFormat('sopRendered','italic')" class="btn btn-sm btn-glass-ghost py-0 px-2 fst-italic">I</button>
+                <button type="button" onclick="execDocFormat('sopRendered','insertUnorderedList')" class="btn btn-sm btn-glass-ghost py-0 px-2">&bull; List</button>
+                <button type="button" onclick="execDocFormat('sopRendered','insertOrderedList')" class="btn btn-sm btn-glass-ghost py-0 px-2">1. List</button>
+                <button type="button" onclick="insertDocFlowchart('sopRendered')" class="btn btn-sm btn-glass-ghost py-0 px-2">+ Flowchart</button>
+              </div>
+            </div>
+            <button type="button" @click="toggleSessionSourceMode('sop', $data)" class="btn btn-sm btn-glass-ghost py-0 px-2">
+              <span x-text="rawSopMode ? 'Visual Mode' : 'Raw Markdown'"></span>
+            </button>
+          </div>
+        </div>
+        {% endif %}
+
+        <div x-show="!rawSopMode">
+          <textarea id="sopRaw" class="d-none">{{ sop_doc.content }}</textarea>
+          <div id="sopRendered" class="markdown-body rich-editor-surface" :contenteditable="editSop ? 'true' : 'false'"></div>
+        </div>
+
+        {% if perms.can_edit_docs %}
+        <div x-show="editSop" x-cloak>
+          <form method="post" action="/documents/{{ sop_doc.id }}/update/" onsubmit="prepareSessionDocSave('sop')" class="d-grid gap-2 mt-3 pt-3 border-top border-secondary border-opacity-10">
+            {% csrf_token %}
+            <textarea id="sopEditor" name="content" rows="16" x-show="rawSopMode" class="form-control glass-input font-monospace" style="font-size:0.85rem;">{{ sop_doc.content }}</textarea>
+            <div class="d-flex flex-wrap gap-2">
+              <input type="text" name="change_notes" value="Updated Technical SOP" required class="form-control glass-input flex-grow-1">
+              <button type="submit" class="btn btn-glass-primary watch-full-btn">Save SOP Revision</button>
+            </div>
+          </form>
+        </div>
+        {% endif %}
+        {% else %}
+        <div class="text-center py-4">
+          <p class="text-muted-adaptive mb-3">Generate a detailed Technical SOP directly from the session transcript.</p>
+          {% if perms.can_generate_sop %}
+          <form method="post" action="/sessions/{{ session.id }}/generate-sop/">
+            {% csrf_token %}
+            <button type="submit" class="btn btn-glass-primary btn-sm">Generate Technical SOP</button>
+          </form>
+          {% endif %}
+        </div>
+        {% endif %}
+      </section>
+
+      <!-- DB Compressed Keyframes Tab -->
+      <section x-show="tab==='frames'" class="glass-panel">
+        <h5 class="fw-bold mb-3">Extracted Visual Keyframes (WebP+Zlib in DB)</h5>
+        {% if frames %}
+        <div class="adaptive-grid-cards">
+          {% for fm in frames %}
+          <div class="glass-panel p-2">
+            <img src="/media/db/{{ fm.id }}/" alt="{{ fm.filename }}" class="w-100 rounded-3 mb-2" style="object-fit: cover;">
+            <div class="d-flex justify-content-between small text-muted-adaptive">
+              <span>{{ fm.filename }}</span>
+              <span class="text-success">{{ fm.savings_percent }}% saved</span>
+            </div>
+          </div>
+          {% endfor %}
+        </div>
+        {% else %}
+        <p class="text-muted-adaptive mb-0">No frames extracted yet. Run Extract Transcript after uploading a video.</p>
+        {% endif %}
+      </section>
+
+      <!-- Revisions Tab -->
+      <section x-show="tab==='revisions'" class="glass-panel">
+        <h5 class="fw-bold mb-3">Document Revisions &amp; Audit Trail</h5>
+        {% for rev in revisions %}
+        <div class="glass-pill rounded-3 p-3 mb-2">
+          <div class="d-flex flex-wrap justify-content-between gap-2 small">
+            <strong>{{ rev.document.doc_type }} v{{ rev.version }} &mdash; {{ rev.author }}</strong>
+            <span class="text-muted-adaptive">{{ rev.created_at }}</span>
+          </div>
+          <div class="small text-secondary-adaptive mt-1">{{ rev.change_summary }}</div>
+        </div>
+        {% empty %}
+        <p class="text-muted-adaptive mb-0">No revisions recorded yet.</p>
+        {% endfor %}
+      </section>
+    </div>
+  </div>
+
+  <!-- AI Copilot Drawer Card -->
+  {% if perms.can_use_copilot %}
+  <section x-show="copilotOpen" class="glass-panel border-primary border-opacity-25">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+      <h5 class="fw-bold mb-0">AI Document Copilot</h5>
+      <div class="d-flex align-items-center gap-2">
+        <select x-model="copilotDocId" class="form-select form-select-sm glass-input" style="max-width: 220px;">
+          {% if transcript_doc %}<option value="{{ transcript_doc.id }}">Master Transcript</option>{% endif %}
+          {% if sop_doc %}<option value="{{ sop_doc.id }}">Technical SOP</option>{% endif %}
+        </select>
+        <button type="button" class="btn btn-sm btn-glass-ghost" @click="copilotOpen=false">&times;</button>
+      </div>
+    </div>
+    <div class="d-flex flex-column flex-sm-row gap-2">
+      <input type="text" x-model="copilotInstruction" class="form-control glass-input" placeholder="e.g. Add rollback commands, verification checks, or a Mermaid flowchart...">
+      <button type="button" :disabled="copilotBusy" @click="runSessionCopilot($data)" class="btn btn-glass-primary watch-full-btn">
+        <span x-text="copilotBusy ? 'Working...' : 'Apply AI Edit'"></span>
+      </button>
+    </div>
+    <p x-show="copilotReply" x-text="copilotReply" class="small text-success mt-2 mb-0"></p>
+  </section>
+  {% endif %}
+</div>
+
+<!-- Upload / Replace Video Modal (Compressed in DB) -->
+{% if perms.can_upload_video %}
+<div class="modal fade" id="uploadSessionMediaModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content glass-modal">
+      <div class="modal-header border-bottom border-secondary border-opacity-10">
+        <h5 class="modal-title fw-bold">Upload / Replace Video (DB Compressed)</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <form method="post" action="/sessions/{{ session.id }}/upload-media/" enctype="multipart/form-data">
+        {% csrf_token %}
+        <div class="modal-body d-grid gap-3" x-data="{ src: 'manual_upload' }">
+          <div>
+            <label class="form-label small fw-semibold">Source Type</label>
+            <select name="source_type" x-model="src" class="form-select glass-input">
+              <option value="manual_upload">Local File Upload (FFmpeg H.264 + Zlib DB)</option>
+              <option value="gdrive">Google Drive URL</option>
+              <option value="sharepoint">SharePoint / OneDrive URL</option>
+              <option value="url">Direct / Streaming Video URL</option>
+            </select>
+          </div>
+          <div x-show="src==='manual_upload'">
+            <label class="form-label small fw-semibold">Video / Audio File</label>
+            <input type="file" name="media_file" accept="video/*,audio/*" class="form-control glass-input">
+          </div>
+          <div x-show="src!=='manual_upload'">
+            <label class="form-label small fw-semibold">Video Link / URL</label>
+            <input type="url" name="source_url" class="form-control glass-input" placeholder="https://...">
+          </div>
+        </div>
+        <div class="modal-footer border-top border-secondary border-opacity-10">
+          <button type="button" class="btn btn-glass-ghost btn-sm" data-bs-dismiss="modal">Cancel</button>
+          <button type="submit" class="btn btn-glass-primary btn-sm">Compress &amp; Store in DB</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+{% endif %}
+
+{% if sop_doc and perms.can_request_approval %}
+<div class="modal fade" id="sopApprovalModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content glass-modal">
+      <div class="modal-header border-bottom border-secondary border-opacity-10">
+        <h5 class="modal-title fw-bold">Request SME Approval (Technical SOP)</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <form method="post" action="/documents/{{ sop_doc.id }}/request-approval/">
+        {% csrf_token %}
+        <div class="modal-body d-grid gap-3">
+          <div>
+            <label class="form-label small fw-semibold">SME Name</label>
+            <input type="text" name="sme_name" value="{{ session.sme_name|default:'SME' }}" class="form-control glass-input">
+          </div>
+          <div>
+            <label class="form-label small fw-semibold">SME Email *</label>
+            <input type="email" name="sme_email" required value="{{ session.sme_email }}" class="form-control glass-input">
+          </div>
+          <div>
+            <label class="form-label small fw-semibold">Notes</label>
+            <textarea name="notes" rows="2" class="form-control glass-input"></textarea>
+          </div>
+        </div>
+        <div class="modal-footer border-top border-secondary border-opacity-10">
+          <button type="button" class="btn btn-glass-ghost btn-sm" data-bs-dismiss="modal">Cancel</button>
+          <button type="submit" class="btn btn-glass-primary btn-sm">Send Approval Email</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+{% endif %}
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+  function getCookie(name) {
+    const val = document.cookie.split('; ').find(r => r.startsWith(name + '='));
+    return val ? decodeURIComponent(val.split('=')[1]) : '';
+  }
+
+  function renderSessionDocs() {
+    const tRaw = document.getElementById('transcriptRaw')?.value;
+    const tTarget = document.getElementById('transcriptRendered');
+    if (tTarget && tRaw) window.renderMarkdownAndMermaid(tRaw, tTarget);
+
+    const sRaw = document.getElementById('sopRaw')?.value;
+    const sTarget = document.getElementById('sopRendered');
+    if (sTarget && sRaw) window.renderMarkdownAndMermaid(sRaw, sTarget);
+  }
+
+  document.addEventListener('DOMContentLoaded', renderSessionDocs);
+  document.addEventListener('ltss:theme-changed', renderSessionDocs);
+
+  function pollSessionProgress(sessionId) {
+    const box = document.getElementById('progressBox');
+    if (box) box.classList.remove('d-none');
+    const timer = setInterval(async () => {
+      try {
+        const pResp = await fetch(`/sessions/${sessionId}/progress/`);
+        const p = await pResp.json();
+        document.getElementById('progStage').textContent = p.stage_name || 'Processing';
+        document.getElementById('progPct').textContent = (p.percent || 0) + '%';
+        document.getElementById('progBar').style.width = (p.percent || 0) + '%';
+        document.getElementById('progDetails').textContent = p.details || p.error || '';
+        if (p.status === 'completed') {
+          clearInterval(timer);
+          window.location.reload();
+        } else if (p.status === 'error') {
+          clearInterval(timer);
+        }
+      } catch (e) {}
+    }, 1500);
+  }
+
+  async function startSessionAi(sessionId) {
+    const box = document.getElementById('progressBox');
+    box.classList.remove('d-none');
+    const resp = await fetch(`/sessions/${sessionId}/process/`, {
+      method: 'POST',
+      headers: { 'X-CSRFToken': getCookie('csrftoken') }
+    });
+    const data = await resp.json();
+    if (!data.success) {
+      document.getElementById('progDetails').textContent = data.error || 'Failed to queue job.';
+      return;
+    }
+    pollSessionProgress(sessionId);
+  }
+
+  function toggleSessionSourceMode(kind, state) {
+    const isSop = kind === 'sop';
+    const canvas = document.getElementById(isSop ? 'sopRendered' : 'transcriptRendered');
+    const ta = document.getElementById(isSop ? 'sopEditor' : 'transcriptEditor');
+    const hidden = document.getElementById(isSop ? 'sopRaw' : 'transcriptRaw');
+    const rawFlag = isSop ? 'rawSopMode' : 'rawTranscriptMode';
+    if (!state[rawFlag]) {
+      if (canvas && ta) ta.value = window.serializeCanvasToMarkdown(canvas);
+      state[rawFlag] = true;
+    } else {
+      if (ta && hidden) hidden.value = ta.value;
+      state[rawFlag] = false;
+      renderSessionDocs();
+    }
+  }
+
+  function prepareSessionDocSave(kind) {
+    const isSop = kind === 'sop';
+    const canvas = document.getElementById(isSop ? 'sopRendered' : 'transcriptRendered');
+    const ta = document.getElementById(isSop ? 'sopEditor' : 'transcriptEditor');
+    if (ta && canvas && canvas.getAttribute('contenteditable') === 'true' && !ta.offsetParent) {
+      ta.value = window.serializeCanvasToMarkdown(canvas);
+    }
+  }
+
+  async function runSessionCopilot(state) {
+    if (!state.copilotInstruction.trim() || !state.copilotDocId) return;
+    state.copilotBusy = true;
+    state.copilotReply = '';
+    const isSop = ({% if sop_doc %}{{ sop_doc.id }}{% else %}0{% endif %} === parseInt(state.copilotDocId, 10));
+    const canvas = document.getElementById(isSop ? 'sopRendered' : 'transcriptRendered');
+    const editor = document.getElementById(isSop ? 'sopEditor' : 'transcriptEditor');
+    const rawEl = document.getElementById(isSop ? 'sopRaw' : 'transcriptRaw');
+    const activeEditing = isSop ? (state.editSop && !state.rawSopMode) : (state.editTranscript && !state.rawTranscriptMode);
+    const currentMd = (activeEditing && canvas)
+      ? window.serializeCanvasToMarkdown(canvas)
+      : ((editor && editor.value) || (rawEl && rawEl.value) || '');
+    try {
+      const resp = await fetch(`/documents/${state.copilotDocId}/copilot/`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCookie('csrftoken') },
+        body: JSON.stringify({
+          instruction: state.copilotInstruction,
+          current_content: currentMd
+        })
+      });
+      const data = await resp.json();
+      if (!data.success) throw new Error(data.error || 'Copilot failed');
+      if (editor) editor.value = data.updated_content;
+      if (rawEl) rawEl.value = data.updated_content;
+      if (canvas) await window.renderMarkdownAndMermaid(data.updated_content, canvas);
+      if (isSop) {
+        state.tab = 'sop';
+        state.editSop = true;
+        state.rawSopMode = false;
+      } else {
+        state.tab = 'transcript';
+        state.editTranscript = true;
+        state.rawTranscriptMode = false;
+      }
+      state.copilotReply = (data.summary || 'Updated!') + ' Click Save Revision to persist.';
+      state.copilotInstruction = '';
+    } catch (err) {
+      state.copilotReply = 'Error: ' + err.message;
+    } finally {
+      state.copilotBusy = false;
+    }
+  }
+
+  {% if session.status == 'processing' or session.status == 'uploading' %}
+  pollSessionProgress({{ session.id }});
+  {% endif %}
+</script>
+{% endblock %}

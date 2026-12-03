@@ -9,12 +9,17 @@ from app.config import get_setting
 from app.services.mermaid_service import sanitize_markdown_mermaid
 
 RECOMMENDED_MODELS = [
-    "gemini-3.1-flash-lite",
-    "gemini-2.5-flash",
+    "gemini-flash-lite-latest",
+    "gemini-3-flash-preview",
     "gemini-3.5-flash-lite",
-    "gemini-3.8-flash",
+    "gemini-3.5-flash",
+    "gemini-3.1-flash-lite",
+    "gemini-3.1-flash-lite-preview",
     "gemini-flash-latest",
-    "gemini-2.5-pro"
+    "gemini-3.6-flash",
+    "gemini-3.8-flash",
+    "gemini-4-hydrogen",
+    "gemma-4-31b-it"
 ]
 
 def get_api_key(api_key: Optional[str] = None) -> str:
@@ -110,93 +115,230 @@ def upload_media_to_gemini(file_path: str) -> Dict[str, Any]:
         "mime_type": mime_type
     }
 
-def call_gemini_rest(parts: List[Dict[str, Any]], requested_model: Optional[str] = None) -> tuple:
+def call_gemini_rest(
+    parts: List[Dict[str, Any]],
+    requested_model: Optional[str] = None,
+    response_mime_type: Optional[str] = None,
+) -> tuple:
     """
     Calls Google Gemini generateContent REST endpoint with automatic model fallback.
     """
     key = get_api_key()
-    target = requested_model or get_setting("gemini_model", "gemini-3.1-flash-lite")
+    target = (requested_model or get_setting("gemini_model", "gemini-flash-lite-latest")).strip()
     if not target or "1.5" in target or "2.0" in target:
-        target = "gemini-3.1-flash-lite"
-    models_to_try = [target] + [m for m in RECOMMENDED_MODELS if m != target]
+        target = "gemini-flash-lite-latest"
+    fallback_cfg = (get_setting("gemini_fallback_model", "") or "").strip()
+    ordered = [target]
+    if fallback_cfg and fallback_cfg not in ordered:
+        ordered.append(fallback_cfg)
+    for m in RECOMMENDED_MODELS:
+        if m not in ordered:
+            ordered.append(m)
+    models_to_try = ordered
     
+    gen_cfg: Dict[str, Any] = {
+        "maxOutputTokens": 65536,
+        "temperature": 0.2,
+    }
+    if response_mime_type:
+        gen_cfg["responseMimeType"] = response_mime_type
+
     payload = {
         "contents": [
             {
                 "parts": parts
             }
         ],
-        "generationConfig": {
-            "maxOutputTokens": 32768,
-            "temperature": 0.2
-        }
+        "generationConfig": gen_cfg,
     }
     
+    has_media = any("file_data" in p or "inline_data" in p for p in parts)
+    req_timeout = 300 if has_media else 180
+
     last_error = None
-    for model_name in models_to_try:
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={key}"
-        print(f"[Gemini REST] Calling generateContent with model: {model_name}...")
-        
-        try:
-            r = requests.post(url, json=payload, timeout=30)
-            if r.status_code == 200:
-                data = r.json()
-                candidates = data.get('candidates', [])
-                if candidates:
-                    content_parts = candidates[0].get('content', {}).get('parts', [])
-                    if content_parts:
-                        text_res = content_parts[0].get('text', '')
-                        print(f"[Gemini REST] Generation succeeded with model: {model_name}")
-                        return text_res, model_name
-                return "", model_name
-            else:
-                err_text = r.text
-                print(f"[Gemini REST] Model {model_name} returned {r.status_code}: {err_text[:120]}")
-                last_error = RuntimeError(f"{r.status_code}: {err_text}")
-                # Fallback for 404 (deprecated), 503 (high demand), 429 (rate limit)
-                if r.status_code in [404, 503, 429]:
-                    time.sleep(1)
-                    continue
+    # Pass 1 tries full fallback chain; if transient 503/timeout exhausts pass 1, Pass 2 retries fast flash models
+    passes = [models_to_try, RECOMMENDED_MODELS[:5]]
+    for pass_idx, pass_models in enumerate(passes):
+        saw_transient = False
+        if pass_idx > 0:
+            time.sleep(2.5)
+        for model_name in pass_models:
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={key}"
+            print(f"[Gemini REST] Calling generateContent with model: {model_name} (pass={pass_idx+1}, timeout={req_timeout}s)...")
+            
+            try:
+                r = requests.post(url, json=payload, timeout=req_timeout)
+                if r.status_code == 200:
+                    data = r.json()
+                    candidates = data.get('candidates', [])
+                    if candidates:
+                        content_parts = candidates[0].get('content', {}).get('parts', [])
+                        if content_parts:
+                            text_res = content_parts[0].get('text', '')
+                            print(f"[Gemini REST] Generation succeeded with model: {model_name}")
+                            return text_res, model_name
+                    return "", model_name
                 else:
-                    raise last_error
-        except Exception as e:
-            last_error = e
-            time.sleep(1)
-            continue
+                    err_text = r.text
+                    print(f"[Gemini REST] Model {model_name} returned {r.status_code}: {err_text[:120]}")
+                    last_error = RuntimeError(f"{r.status_code}: {err_text}")
+                    # Fallback for 404 (deprecated), 503 (high demand), 429 (quota/rate limit), 400 (model-specific incompatibility)
+                    if r.status_code in [404, 503, 429, 400]:
+                        if r.status_code in [503, 429]:
+                            saw_transient = True
+                        time.sleep(0.5)
+                        continue
+                    else:
+                        raise last_error
+            except Exception as e:
+                print(f"[Gemini REST] Model {model_name} exception: {e}")
+                last_error = e
+                saw_transient = True
+                time.sleep(0.5)
+                continue
+        if not saw_transient:
+            break
             
     if last_error:
         raise last_error
     raise RuntimeError("All candidate Gemini models failed.")
 
-def test_gemini_connection(api_key: str, model_name: Optional[str] = None) -> Dict[str, Any]:
+def list_available_gemini_models(api_key: str) -> List[Dict[str, Any]]:
+    """Fetches all generateContent-capable Gemini models for the given API key."""
+    if not api_key:
+        return [{"name": m, "display_name": m, "speed_hint": "recommended"} for m in RECOMMENDED_MODELS]
+
+    url = f"https://generativelanguage.googleapis.com/v1beta/models?key={api_key}"
+    r = requests.get(url, timeout=15)
+    if r.status_code != 200:
+        raise RuntimeError(f"Failed to list models ({r.status_code}): {r.text[:200]}")
+
+    raw_models = r.json().get("models", [])
+    results = []
+    seen = set()
+    for m in raw_models:
+        methods = m.get("supportedGenerationMethods", [])
+        if "generateContent" not in methods:
+            continue
+        name = m.get("name", "").replace("models/", "")
+        if not name or name in seen:
+            continue
+        lower = name.lower()
+        # Filter out image-gen, TTS, audio-only, Interactions-only, deprecated 2.5, or paid research/music models
+        if any(skip in lower for skip in [
+            "-tts", "-image", "banana", "lyria", "robotics",
+            "computer-use", "deep-research", "antigravity-preview",
+            "gemini-2.5-", "gemini-4-argon"
+        ]):
+            continue
+        seen.add(name)
+        results.append({
+            "name": name,
+            "display_name": m.get("displayName") or name,
+            "description": (m.get("description") or "")[:120],
+            "is_recommended": name in RECOMMENDED_MODELS,
+        })
+
+    # Sort recommended fast models first, then alphabetically
+    rec_index = {m: idx for idx, m in enumerate(RECOMMENDED_MODELS)}
+    results.sort(key=lambda x: (0 if x["name"] in rec_index else 1, rec_index.get(x["name"], 999), x["name"]))
+    return results
+
+
+def _probe_single_model(api_key: str, model: str, timeout: int = 12) -> Dict[str, Any]:
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+    payload = {"contents": [{"parts": [{"text": "Ping. Respond with 'OK'."}]}]}
+    t0 = time.time()
     try:
-        target = model_name or get_setting("gemini_model", "gemini-3.5-flash-lite")
-        if not target or "1.5" in target or "2.0" in target:
-            target = "gemini-3.5-flash-lite"
-        models_to_try = [target] + [m for m in RECOMMENDED_MODELS if m != target]
-        
-        for model in models_to_try:
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
-            payload = {"contents": [{"parts": [{"text": "Ping. Respond with 'Connection Successful'."}]}]}
-            try:
-                r = requests.post(url, json=payload, timeout=25)
-                if r.status_code == 200:
-                    data = r.json()
-                    text = data['candidates'][0]['content']['parts'][0]['text'].strip()
-                    return {
-                        "success": True,
-                        "message": f"Connected to Google Gemini API using {model}!",
-                        "response": text,
-                        "model_used": model
-                    }
-                elif r.status_code in [404, 503, 429]:
-                    continue
-                else:
-                    return {"success": False, "error": r.text}
-            except Exception:
-                continue
-                
-        return {"success": False, "error": "All tested Gemini models were unavailable or returned rate limits. Please check your API key in Google AI Studio."}
+        r = requests.post(url, json=payload, timeout=timeout)
+        elapsed_ms = int((time.time() - t0) * 1000)
+        if r.status_code == 200:
+            data = r.json()
+            cands = data.get("candidates", [])
+            txt = ""
+            if cands:
+                parts = cands[0].get("content", {}).get("parts", [])
+                if parts:
+                    txt = parts[0].get("text", "").strip()
+            return {"name": model, "reachable": True, "status": "ok", "latency_ms": elapsed_ms, "reply": txt}
+        return {
+            "name": model,
+            "reachable": False,
+            "status": f"http_{r.status_code}",
+            "latency_ms": elapsed_ms,
+            "error": r.text[:140],
+        }
+    except Exception as exc:
+        elapsed_ms = int((time.time() - t0) * 1000)
+        return {
+            "name": model,
+            "reachable": False,
+            "status": "timeout_or_error",
+            "latency_ms": elapsed_ms,
+            "error": str(exc)[:140],
+        }
+
+
+def test_gemini_connection(api_key: str, model_name: Optional[str] = None) -> Dict[str, Any]:
+    """Tests reachability & latency across available Gemini models and returns full live model catalog."""
+    try:
+        from concurrent.futures import ThreadPoolExecutor
+
+        if not api_key:
+            return {"success": False, "error": "Please enter a Gemini API Key first."}
+
+        available = list_available_gemini_models(api_key)
+        avail_names = [m["name"] for m in available]
+
+        # Test selected model + prioritized flash/lite/pro candidates in parallel
+        probes = []
+        target = (model_name or "").strip()
+        if target:
+            probes.append(target)
+        for m in RECOMMENDED_MODELS + avail_names:
+            if m not in probes and len(probes) < 10:
+                probes.append(m)
+
+        probe_results = []
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            futs = [pool.submit(_probe_single_model, api_key, m, 12) for m in probes]
+            for f in futs:
+                probe_results.append(f.result())
+
+        probe_map = {p["name"]: p for p in probe_results}
+        for item in available:
+            p = probe_map.get(item["name"])
+            if p:
+                item["reachable"] = p["reachable"]
+                item["latency_ms"] = p["latency_ms"]
+                item["status"] = p["status"]
+            else:
+                item["reachable"] = None
+                item["latency_ms"] = None
+                item["status"] = "untested"
+
+        reachable_list = sorted(
+            [p for p in probe_results if p["reachable"]],
+            key=lambda x: x["latency_ms"],
+        )
+        if reachable_list:
+            fastest = reachable_list[0]
+            return {
+                "success": True,
+                "message": f"Reachable! Fastest model: {fastest['name']} ({fastest['latency_ms']} ms)",
+                "model_used": fastest["name"],
+                "fastest_model": fastest["name"],
+                "fastest_latency_ms": fastest["latency_ms"],
+                "models": available,
+                "benchmarks": probe_results,
+            }
+
+        return {
+            "success": False,
+            "error": "No tested Gemini models responded within 12s (503 high demand or invalid key).",
+            "models": available,
+            "benchmarks": probe_results,
+        }
     except Exception as e:
         return {"success": False, "error": str(e)}
 
@@ -305,58 +447,112 @@ def repair_and_parse_json_transcript(raw_text: str, default_speaker: str = "SME"
         "visual_summary": "Video presentation overview"
     }]
 
+def _format_ts(seconds: float) -> str:
+    sec = max(0, int(round(seconds or 0)))
+    h, rem = divmod(sec, 3600)
+    m, s = divmod(rem, 60)
+    return f"{h:02d}:{m:02d}:{s:02d}" if h > 0 else f"{m:02d}:{s:02d}"
+
+
+def _sample_evenly(items: List[Dict[str, Any]], max_count: int = 40) -> List[Dict[str, Any]]:
+    if not items or len(items) <= max_count:
+        return list(items or [])
+    step = len(items) / float(max_count)
+    return [items[int(i * step)] for i in range(max_count)]
+
+
 def generate_multimodal_transcript(
     file_path: str,
     sme_name: Optional[str] = None,
     session_name: Optional[str] = None,
-    model_name: Optional[str] = None
+    model_name: Optional[str] = None,
+    duration_seconds: float = 0.0,
 ) -> List[Dict[str, Any]]:
     """
-    Uploads media to Gemini File API and generates a dense, timestamped multimodal transcript.
+    Uploads media to Gemini File API and generates a complete, timestamped,
+    strictly source-grounded multimodal transcript covering 00:00 to the end.
+    Automatically runs continuation passes if long recordings stop early.
     """
     media_info = upload_media_to_gemini(file_path)
-    
+    speaker_label = sme_name or "Speaker"
+    duration_hint = (
+        f"Total recording duration is approximately {_format_ts(duration_seconds)} ({int(duration_seconds)} seconds). Cover the ENTIRE timeline from 00:00 through {_format_ts(duration_seconds)} without truncating middle or ending sections."
+        if duration_seconds > 0
+        else "Cover the ENTIRE video from 00:00 through the very end without skipping later topics."
+    )
+
     prompt = f"""
-You are an expert technical transcription system and documentation engineer.
-Perform an in-depth, complete transcription of this technical video/audio recording for session '{session_name or 'Knowledge Transfer'}'.
-The designated Subject Matter Expert (SME) is: {sme_name or 'Speaker'}.
+You are a precision multimodal technical transcriber creating an accurate educational & engineering record for session '{session_name or 'Technical Walkthrough'}'.
+Speaker / Presenter: {speaker_label}.
+{duration_hint}
 
-INSTRUCTIONS FOR COMPLETE & DENSE TRANSCRIPTION:
-1. Transcribe the ENTIRE recording continuously from start (00:00) to finish without skipping ahead or omitting sections.
-2. Provide frequent, granular segments (typically every 20 to 60 seconds). Do NOT provide a high-level summary.
-3. For each segment, output:
-   - "timestamp_seconds": float (e.g. 42.0)
-   - "timestamp_formatted": string (e.g. "00:42")
-   - "speaker": speaker's name or role (e.g. "{sme_name or 'SME'}", "Engineer", "Participant")
-   - "text": the actual verbatim spoken dialogue and detailed technical explanations, including code mentions, architecture choices, and tools discussed.
-   - "visual_summary": a clear, specific description of what is displayed visually on screen at this moment (e.g. "Slide: Forward Deployed Engineer role comparison", "Architecture diagram: Cloudflare WAF routing to Kubernetes ingress", "Terminal: running docker compose up -d", "Browser console: Network tab showing 200 OK").
+STRICT ACCURACY & GROUNDING RULES (ZERO HALLUCINATION):
+1. Transcribe ONLY what is ACTUALLY spoken, typed on screen, written in code editors/terminals/browser DevTools, or displayed on slides in THIS video.
+2. NEVER invent backend frameworks, servers, databases, Express, PostgreSQL, Vault, Kubernetes, CLI flags, or enterprise jargon unless they are explicitly spoken or shown in THIS recording.
+3. Preserve the EXACT syntax of every line of code, HTML tag, CSS rule, JavaScript snippet, command, diagram, or slide heading shown on screen inside "text". If code spans multiple lines, format it cleanly inside the segment text.
+4. Explain complex moments clearly while staying faithful to the speaker's actual concepts, analogies, and demonstrations—make it readable for both beginners and experienced engineers.
+5. Produce chronological segments roughly every 20 to 50 seconds across the FULL duration (beginning, middle, and ending), never stopping partway through.
+6. In "visual_summary": concisely describe the concrete technical visual on screen (e.g., "Slide: JavaScript Engine V8 JIT compilation pipeline", "VS Code: index.html adding <script src='app.js'>", "Browser DevTools console output"). If a brief shot is a reaction meme, joke clip, or non-technical cutaway B-roll, explicitly mark "(B-roll / cutaway)".
 
-CRITICAL FORMAT REQUIREMENT:
-Return ONLY a valid JSON array of objects. Do not include markdown code block backticks or extra text outside the JSON array.
+CRITICAL OUTPUT FORMAT:
+Return ONLY a valid JSON array of objects (no markdown backticks or extra text outside JSON):
 [
   {{
     "timestamp_seconds": 0.0,
     "timestamp_formatted": "00:00",
-    "speaker": "{sme_name or 'SME'}",
-    "text": "Hello everyone and welcome back to the session...",
-    "visual_summary": "Presenter speaking to camera with session title slide"
+    "speaker": "{speaker_label}",
+    "text": "Faithful spoken explanation and exact on-screen code/commands shown...",
+    "visual_summary": "Specific slide, editor, terminal, or browser visual shown"
   }}
 ]
 """
-    parts = [
-        {
-            "file_data": {
-                "mime_type": media_info["mime_type"],
-                "file_uri": media_info["uri"]
-            }
-        },
-        {
-            "text": prompt
+    file_part = {
+        "file_data": {
+            "mime_type": media_info["mime_type"],
+            "file_uri": media_info["uri"],
         }
-    ]
-    
-    raw_text, _ = call_gemini_rest(parts, model_name)
-    return repair_and_parse_json_transcript(raw_text, sme_name or "SME")
+    }
+    raw_text, used_model = call_gemini_rest(
+        [file_part, {"text": prompt}],
+        model_name,
+        response_mime_type="application/json",
+    )
+    segments = repair_and_parse_json_transcript(raw_text, speaker_label)
+
+    # Automatic continuation passes if a long video was cut off early (<72% of duration)
+    if duration_seconds >= 90 and segments:
+        for _attempt in range(2):
+            max_ts = max(float(s.get("timestamp_seconds", 0.0) or 0.0) for s in segments)
+            if max_ts <= 0 or max_ts >= duration_seconds * 0.72 or (duration_seconds - max_ts) <= 75:
+                break
+            cont_prompt = f"""
+CONTINUATION REQUIRED: Your previous transcription stopped at timestamp {_format_ts(max_ts)} ({int(max_ts)}s), but the recording continues until {_format_ts(duration_seconds)} ({int(duration_seconds)}s).
+
+Continue transcribing ONLY from timestamp {_format_ts(max_ts)} through the end of the recording at {_format_ts(duration_seconds)}.
+- Do NOT repeat segments before {_format_ts(max_ts)}.
+- Stay 100% grounded in ONLY what is actually spoken and shown on screen (slides, code, browser, terminal). Zero hallucinated tools or servers.
+- Return ONLY a valid JSON array of objects with "timestamp_seconds", "timestamp_formatted", "speaker", "text", and "visual_summary".
+"""
+            try:
+                cont_raw, _ = call_gemini_rest(
+                    [file_part, {"text": cont_prompt}],
+                    model_name or used_model,
+                    response_mime_type="application/json",
+                )
+                more = repair_and_parse_json_transcript(cont_raw, speaker_label)
+                fresh = [
+                    s for s in more
+                    if float(s.get("timestamp_seconds", 0.0) or 0.0) > max_ts + 2.0
+                ]
+                if not fresh:
+                    break
+                segments.extend(fresh)
+            except Exception as cont_err:
+                print(f"[Transcript Continuation Warning] {cont_err}")
+                break
+
+    segments.sort(key=lambda s: float(s.get("timestamp_seconds", 0.0) or 0.0))
+    return segments
 
 def generate_system_understanding_document(
     transcript_text: str,
@@ -474,11 +670,14 @@ def format_clean_full_transcript(
         spk = seg.get("speaker") or sme_name or "Speaker"
         txt = seg.get("text", "").strip()
         vis = seg.get("visual_summary", "").strip()
-        ts_sec = float(seg.get("timestamp_seconds", 0.0))
+        ts_sec = float(seg.get("timestamp_seconds", 0.0) or 0.0)
+        ts_fmt = seg.get("timestamp_formatted") or _format_ts(ts_sec)
+
+        is_cutaway = any(tok in vis.lower() for tok in ("b-roll", "cutaway", "meme", "reaction clip"))
 
         # Check for visual screen transition
         matched_img = None
-        if frames:
+        if frames and not is_cutaway:
             candidates = [f for f in frames if abs(f["timestamp_seconds"] - ts_sec) <= 20.0]
             if candidates:
                 closest = min(candidates, key=lambda f: abs(f["timestamp_seconds"] - ts_sec))
@@ -494,14 +693,172 @@ def format_clean_full_transcript(
             if vis:
                 lines.append(f"> *Demonstration Note: {vis}*\n")
 
-        # Natural speaker dialogue flow
+        # Natural chronological dialogue flow preserving exact timestamps
         if spk != last_speaker:
-            lines.append(f"\n**{spk}:**  \n{txt}\n")
+            lines.append(f"\n**[{ts_fmt}] {spk}:**  \n{txt}\n")
             last_speaker = spk
         else:
-            lines.append(f"{txt}\n")
+            lines.append(f"**[{ts_fmt}]** {txt}\n")
 
     return "\n".join(lines)
+
+
+def refine_transcript_document(
+    app_name: str,
+    session_name: str,
+    sme_name: Optional[str],
+    sme_email: Optional[str],
+    duration: Optional[str],
+    raw_transcript_md: str,
+    frames: Optional[List[Dict[str, Any]]] = None,
+    model_name: Optional[str] = None,
+) -> str:
+    """
+    AI editorial pass that transforms a raw spoken transcript into a complete,
+    chaptered Layman-to-Expert Master Transcript faithful to every concept,
+    code snippet, slide, and relevant DB screenshot from 00:00 to the end.
+    """
+    frame_list_str = ""
+    if frames:
+        sampled_frames = _sample_evenly([f for f in frames if f.get("image_path")], max_count=40)
+        f_items = [
+            f"- [{f.get('timestamp_formatted', '00:00')}] `{f.get('image_path')}` ({f.get('visual_summary', 'Keyframe')})"
+            for f in sampled_frames
+        ]
+        if f_items:
+            frame_list_str = "AVAILABLE VERIFIED KEYFRAME IMAGES TO PLACE INLINE (SKIP ANY MEME/CUTAWAY FRAMES):\n" + "\n".join(f_items)
+
+    prompt = f"""
+You are a Master Technical Educator & Documentation Architect.
+Transform the raw session transcript below into a publication-grade **Master Technical & Learning Transcript** covering the ENTIRE video from `00:00` through the end (`{duration or 'End'}`) so BOTH a complete beginner (layman) and a senior engineer can read it effortlessly and master the topic.
+
+SESSION METADATA:
+- Workspace: {app_name}
+- Session: {session_name}
+- Lead SME: {sme_name or 'Domain Specialist'} ({sme_email or 'N/A'})
+- Duration: {duration or 'Auto-detect'}
+
+{frame_list_str}
+
+STRICT GROUNDING & ZERO-HALLUCINATION RULES:
+1. STRICT SOURCE FIDELITY: Rely 100% on ONLY the topics, code, slides, tags, tools, and examples actually present in the RAW TRANSCRIPT INPUT. NEVER invent backend APIs, Express, Node.js, PostgreSQL, Docker, Kubernetes, or enterprise pipelines if they are not in the session!
+2. COMPLETE CHRONOLOGICAL COVERAGE (`00:00` to End): Organize chronologically into numbered chapters with accurate timestamp spans (`## Chapter 1: Topic Name (00:00 - 02:45)`, `## Chapter 2: ...`), preserving ALL later chapters through the end of `{duration or 'the session'}`.
+3. PRESERVE CONCRETE CODE & TEACHING CLARITY (NO VAGUE SUMMARIES): Keep the speaker's actual explanations, examples, analogies, HTML/CSS/JS/Python/CLI code snippets, and slide facts verbatim or clarified—NEVER collapse real examples into generic third-person filler like "The presenter discussed concepts." Format all code/commands cleanly inside fenced code blocks (e.g., ```html, ```css, ```javascript, ```bash).
+4. PROGRESSIVE LAYMAN-TO-EXPERT CALLOUTS:
+   - Right after each major technical section, add:
+     `> **In Plain English (Beginner Takeaway):** <1-3 simple sentences explaining the idea like talking to someone on day 1, with an everyday analogy and zero unexplained jargon>`
+   - When deep internals or mechanics appear in the transcript (e.g. engine pipeline, box model, lexical environment, API lifecycle), add:
+     `> **Expert Deep-Dive Note:** <exact under-the-hood mechanism explained step-by-step based on the transcript>`
+5. CLEAN SCREENSHOT PLACEMENT: Embed ONLY verified `/media/db/<id>/` screenshots from the list above (`![Specific Caption of Code/Slide Shown](/media/db/<id>/)`) that actually match slides, diagrams, code editors, terminals, or browser output—NEVER invent image paths, NEVER repeat an image twice, and NEVER embed cutaway memes/reaction shots. Put images cleanly on their own blank-line-separated paragraph (NOT inside bullet points).
+
+Start directly with `# Master Video Transcript: {session_name}`, clean metadata lines (no raw broken links), and `---`.
+
+RAW TRANSCRIPT INPUT:
+{raw_transcript_md[:65000]}
+"""
+    refined, _ = call_gemini_rest([{"text": prompt}], model_name)
+    return sanitize_markdown_mermaid(refined.strip()) if refined and refined.strip() else raw_transcript_md
+
+
+def extract_relevant_topics_from_sessions(
+    workspace_name: str,
+    sessions_data: List[Dict[str, Any]],
+    model_name: Optional[str] = None
+) -> List[Dict[str, Any]]:
+    """
+    Scans generated session transcripts in a Workspace and extracts distinct technical topics,
+    flagging whether each topic is technically relevant to the Workspace so off-topic videos/chatter
+    can be filtered out before synthesizing a Technical Understanding Document (TUD).
+    """
+    summaries = []
+    per_sess_limit = max(6000, 32000 // max(len(sessions_data), 1))
+    for s in sessions_data:
+        name = s.get("name", "Session")
+        txt = (s.get("transcript_content") or "")[:per_sess_limit]
+        if txt.strip():
+            summaries.append(f"=== SESSION: {name} ===\n{txt}")
+
+    if not summaries:
+        return []
+
+    combined = "\n\n".join(summaries)
+    prompt = f"""
+You are a Technical Curriculum & Architecture Analyst reviewing video transcripts in the Workspace "{workspace_name}".
+Extract the distinct technical topics taught across these sessions (from 00:00 through the end of every session) so the user can choose ONLY relevant topics to include in the Technical Understanding Document (TUD).
+
+Return ONLY a valid JSON array of objects (5 to 14 topics max) with this exact schema:
+[
+  {{
+    "topic": "Short, clear technical topic title (3-7 words)",
+    "description": "One-sentence plain-English summary of what was taught or demonstrated",
+    "relevant": true,
+    "sessions": ["Session Name 1"]
+  }}
+]
+
+Rules:
+- Stay strictly grounded in what actually appears in the transcripts—NEVER invent unrelated tools or backend systems.
+- Set "relevant": true ONLY if the topic is genuinely educational/technical/operational for "{workspace_name}".
+- Set "relevant": false if the content is off-topic (e.g., music video lyrics, casual small talk, unrelated entertainment clip).
+- Output pure JSON array only, no markdown fences or extra commentary.
+
+TRANSCRIPTS TO ANALYZE:
+{combined}
+"""
+    try:
+        raw_text, _ = call_gemini_rest(
+            [{"text": prompt}],
+            model_name,
+            response_mime_type="application/json",
+        )
+        cleaned = raw_text.strip()
+        if cleaned.startswith("```"):
+            cleaned = re.sub(r'^```(?:json)?\s*', '', cleaned)
+            cleaned = re.sub(r'\s*```$', '', cleaned)
+        match = re.search(r'\[[\s\S]*\]', cleaned)
+        if match:
+            parsed = json.loads(match.group(0))
+            if isinstance(parsed, list):
+                topics = []
+                for item in parsed:
+                    if isinstance(item, dict) and item.get("topic"):
+                        topics.append({
+                            "topic": str(item.get("topic")).strip(),
+                            "description": str(item.get("description", "")).strip(),
+                            "relevant": bool(item.get("relevant", True)),
+                            "sessions": item.get("sessions", []) if isinstance(item.get("sessions"), list) else []
+                        })
+                if topics:
+                    return topics
+    except Exception as e:
+        print(f"[Topic Extraction Fallback] Gemini topic scan failed: {e}")
+
+    # Deterministic fallback from markdown headings & session names
+    fallback_topics = []
+    for s in sessions_data:
+        s_name = s.get("name", "Session")
+        txt = s.get("transcript_content") or ""
+        headings = re.findall(r'^#{2,3}\s+(.+)$', txt, re.MULTILINE)
+        filtered_headings = [
+            h.strip() for h in headings
+            if h.strip() and "Technical Transcript" not in h and "Metadata" not in h
+        ]
+        if filtered_headings:
+            for h in filtered_headings[:4]:
+                fallback_topics.append({
+                    "topic": h,
+                    "description": f"Section extracted from {s_name}",
+                    "relevant": True,
+                    "sessions": [s_name]
+                })
+        else:
+            fallback_topics.append({
+                "topic": s_name,
+                "description": f"Transcript walkthrough from {s_name}",
+                "relevant": True,
+                "sessions": [s_name]
+            })
+    return fallback_topics
 
 
 def generate_application_system_understanding_document(
@@ -513,11 +870,14 @@ def generate_application_system_understanding_document(
     model_name: Optional[str] = None
 ) -> str:
     """
-    Synthesizes an exhaustive, multi-session Master System Understanding Document (SUD)
-    for the entire Application based on selected session transcripts, SOPs, and visual blueprints.
+    Synthesizes an exhaustive, strictly source-grounded, Layman-to-Expert Technical Understanding Book (TUD)
+    tailored organically to the actual topics covered in the workspace transcripts and SOPs.
     """
     sessions_context = []
     all_screenshots = []
+    num_sess = max(len(selected_sessions), 1)
+    trans_cap = max(10000, 42000 // num_sess)
+    sop_cap = max(8000, 26000 // num_sess)
 
     for s in selected_sessions:
         s_title = s.get("name", "Session")
@@ -526,11 +886,11 @@ def generate_application_system_understanding_document(
         s_sop = s.get("sop_content", "")
         s_imgs = s.get("visual_screenshots", [])
 
-        sec_text = [f"### Session: {s_title} (SME: {s_sme})"]
+        sec_text = [f"### Session: {s_title} (Instructor / SME: {s_sme})"]
         if s_trans:
-            sec_text.append(f"**Session Transcript / Technical Walkthrough:**\n{s_trans[:7000]}")
+            sec_text.append(f"**Session Transcript & Concepts Covered:**\n{s_trans[:trans_cap]}")
         if s_sop:
-            sec_text.append(f"**Operational Procedures & Runbooks Covered:**\n{s_sop[:3500]}")
+            sec_text.append(f"**Session Practical SOP / Guide:**\n{s_sop[:sop_cap]}")
         sessions_context.append("\n\n".join(sec_text))
 
         for img in s_imgs:
@@ -541,73 +901,110 @@ def generate_application_system_understanding_document(
 
     screenshots_str = ""
     if all_screenshots:
+        sampled_imgs = _sample_evenly(all_screenshots, max_count=36)
         s_lines = [
-            f"- Screenshot [{x.get('timestamp_formatted', '00:00')}]: {x['image_path']} (Context: {x.get('visual_summary', 'Architecture slide')})"
-            for x in all_screenshots[:25]
+            f"- Screenshot [{x.get('timestamp_formatted', '00:00')}]: {x['image_path']} (Context: {x.get('visual_summary', 'Technical slide or demonstration')})"
+            for x in sampled_imgs
         ]
         screenshots_str = (
-            "AVAILABLE RELEVANT VISUAL BLUEPRINTS & SCREENSHOTS FROM SESSIONS:\n"
+            "AVAILABLE VERIFIED VISUAL SCREENSHOTS FROM SESSIONS (SKIP ANY B-ROLL/MEMES):\n"
             + "\n".join(s_lines)
-            + "\n\nCRITICAL INSTRUCTION: Embed the most relevant architecture screenshots and diagrams into the SUD markdown using ![Contextual Caption](image_path).\n"
+            + "\n\nIMAGE FORMATTING RULE: Embed relevant non-meme screenshots on their OWN blank-line-separated paragraph using `![Descriptive Caption](image_path)`. NEVER place image markdown inside bullet lists or tables.\n"
         )
 
-    topics_instruction = ""
     if focus_topics and focus_topics.strip():
-        topics_instruction = f"\nUSER-SELECTED FOCUS TOPICS & DOMAIN EMPHASIS:\nEnsure the SUD gives special, deep technical attention to: {focus_topics.strip()}\n"
+        topics_instruction = f"""
+STRICT RELEVANT TOPIC FILTERING & DOMAIN GROUNDING (NON-NEGOTIABLE):
+The user selected ONLY these relevant topics to teach in this Technical Understanding Book (TUD):
+>>> {focus_topics.strip()} <<<
 
-    prompt = f"""
-You are a Principal Enterprise Systems Architect and Distinguished Systems Engineer.
-Synthesize an EXHAUSTIVE, PUBLICATION-GRADE Master System Understanding Document (SUD) for the entire application:
-- Application Name: {app_name}
-- Application Scope & Description: {app_description or 'Mission-Critical Enterprise Platform'}
-- Primary SME / Technical Authority: {sme_lead or 'Principal Technical Architect'}
-- Synthesized Sessions Count: {len(selected_sessions)}
+MANDATORY GROUNDING RULES:
+1. ZERO HALLUCINATION: Teach ONLY the actual languages, technologies, tools, workflows, and systems covered in these selected topics and source transcripts/SOPs. NEVER invent unrelated servers, databases, Express, Node.js, PostgreSQL, Vault, Kubernetes, CI/CD, RBAC, or P1 SLAs unless they are explicitly taught in the source material!
+2. EXCLUDE OFF-TOPIC NOISE: Ignore any off-topic segments or unselected subjects even if present in transcripts.
+"""
+    else:
+        topics_instruction = f"""
+STRICT DOMAIN GROUNDING (NON-NEGOTIABLE):
+Teach ONLY the actual languages, technologies, concepts, tools, and workflows present in the source transcripts and SOPs for "{app_name}". NEVER invent backend frameworks, databases, servers, Vault, Kubernetes, CI/CD, or enterprise boilerplate that do not exist in the provided source material.
+"""
+
+    mermaid_rules = """
+*** STRICT MERMAID SYNTAX RULES ***:
+- ALWAYS enclose EVERY node text in double quotes inside brackets: `NodeA["Browser Reads HTML"] -->|"Builds"| NodeB["DOM Tree"]`.
+- For subgraphs, ALWAYS give an alphanumeric ID followed by quoted title: `subgraph SG_Flow["How It Works"]`.
+- In `sequenceDiagram`, ONLY use valid arrows `->`, `-->`, `->>`, `-->>` (never triple dashes `--->`).
+- Never leave unquoted slashes (/), parentheses (), colons (:), or dashes (-) inside node names or edge labels.
+"""
+
+    pedagogical_pillars = """
+CORE TEACHING STANDARD — LAYMAN TO EXPERT PROGRESSION:
+Write so clearly and thoroughly that a complete beginner ("layman") with zero prior background understands every single concept from page 1, AND an experienced practitioner gains deep expert mastery.
+For EVERY major topic / technology / workflow taught in the sessions, organize your explanation cleanly across 3 progressive layers:
+1. **In Plain English (Beginner Intuition & Real-World Analogy)**: Explain *what it is* and *why it exists* using everyday analogies before introducing technical jargon. Define every technical term the first time it appears.
+2. **How It Works Step-by-Step (Annotated Examples & Visuals)**: Show exact code, tags, commands, configurations, or step sequences from the sessions; break down EVERY important line in plain language; trace what happens step-by-step from input to final result; pair with helpful Mermaid diagrams and verified screenshots.
+3. **Becoming an Expert (Under-the-Hood Mechanics, Common Mistakes & Best Practices)**: Explain internal engine/system behavior as grounded in the domain (e.g., browser parsing/DOM/CSSOM, CSS specificity/cascade, JS execution context/hoisting/V8 JIT, or whatever real system the videos cover), highlight classic traps beginners hit and how pros avoid them.
+"""
+
+    part1_prompt = f"""
+You are a World-Class Technical Educator & Principal Subject Matter Author (famous for turning complex engineering topics into crystal-clear "Layman-to-Expert" books).
+Author **PART I (Title, Overview, Clean Table of Contents, Foundations, and First Half of Core Technical Chapters)** of a complete, self-contained **Technical Understanding Reference Book ("Small Book")** for:
+- Workspace: {app_name}
+- Scope & Purpose: {app_description or 'Complete Layman-to-Expert Technical Mastery Guide'}
+- Lead Instructor / SME: {sme_lead or 'Subject Matter Expert'}
+- Sessions Covered ({len(selected_sessions)}): {', '.join(s.get('name', 'Session') for s in selected_sessions)}
 
 {screenshots_str}
 {topics_instruction}
+{pedagogical_pillars}
+{mermaid_rules}
 
-SYNTHESIS OBJECTIVES & UNRESTRICTED ARCHITECTURAL ANALYSIS:
-1. HOLISTIC APPLICATION-LEVEL ARCHITECTURE (NO RIGID OR COOKIE-CUTTER TEMPLATES):
-   - You are synthesizing across {len(selected_sessions)} technical sessions into a single definitive Master SUD.
-   - Do NOT force a generic boilerplate outline. Structure the document organically and comprehensively based on the actual components, technologies, frameworks, and architecture revealed across all selected sessions.
-   - Formulate sections that cover:
-     * Executive Overview, System Mission & Business Capabilities
-     * End-to-End System Architecture Topology & Subsystems
-     * Component Deep Dives (Microservices, Control/Data Planes, Storage, Caching, Event Brokers)
-     * Data Models, Transaction Lifecycles, and Inbound/Outbound Protocols (gRPC/REST/Kafka/GraphQL)
-     * Network Topology, Ingress/Egress, DNS, and VPC routing
-     * Security, Identity & Access Management (OAuth2/OIDC, IAM/IRSA, Secrets, mTLS, RBAC)
-     * Scalability, Resilience, High Availability & Auto-scaling policies
-     * Operational Gotchas, Known Technical Debt, Tribal Knowledge & Constraints
-     * Enterprise Knowledge Transfer Verification & Sign-off
+PART I STRUCTURE REQUIREMENTS:
+1. Start directly with `# Technical Understanding Document (TUD): {app_name}`.
+2. Include a compact **Book Overview & Guide Table** (Workspace, Covered Sessions, Target Audience: "Complete Beginners -> Senior Engineers", Prerequisites: only what is truly needed).
+3. Include a **Complete Book Map (Plaintext Table of Contents — DO NOT use `#anchor` links and DO NOT write "Forthcoming in Part II")** listing the organic chapters for Part I and Part II tailored strictly to the ACTUAL topics in this workspace.
+4. **DO NOT use a rigid generic SRE/DevOps chapter template.** Design organic chapter titles reflecting what the videos actually teach (for example, if the videos teach HTML, CSS, and JavaScript, Part I covers How the Web & Browsers Work + Complete HTML Deep Dive + Starting CSS / Cascade; or if they teach Kubernetes/Python/APIs, structure chapters organically around those exact subjects).
+5. Include clean, intuitive Mermaid `flowchart TD` or `mindmap` diagrams showing how the foundational pieces fit together (with EVERY concept explained simply right below the diagram).
+6. End Part I cleanly at the end of its last chapter without trailing placeholder notices.
 
-2. MANDATORY MULTIPLE CUSTOM MERMAID.JS DIAGRAMS (AT LEAST 3 TO 5 DIAGRAMS):
-   Every diagram must be rich, precise, and directly model the application's actual architecture:
-   - Diagram 1: High-Level System Architecture & Component Topology (`graph TD` or `flowchart LR`).
-   - Diagram 2: Cross-Service Request / Data Flow Sequence (`sequenceDiagram`).
-   - Diagram 3: Infrastructure / Network Ingress & Egress Map (`graph TD`).
-   - Diagram 4: State Machine or Event Pipeline Lifecycle (`stateDiagram-v2` or `flowchart TD`).
-
-   *** STRICT MERMAID SYNTAX RULES ***:
-   - ALWAYS enclose EVERY node text in double quotes inside brackets: `NodeA["Component Name (Details)"] -->|"Protocol / Action"| NodeB["Target Component"]`.
-   - Never leave unquoted slashes (/), parentheses (), colons (:), or dashes (-) inside node names or edge labels.
-
-3. EXTREME TECHNICAL DEPTH:
-   - Detail concrete libraries, cloud services (AWS/GCP/Azure/Kubernetes), ports, protocols, data schemas, and configuration parameters.
-   - Incorporate the tribal knowledge and unwritten nuances shared by the SMEs during the recorded sessions.
-
-4. EMBED RELEVANT UNIQUE SCREENSHOTS:
-   - Embed the best architecture slides and UI/console diagrams from the sessions directly into the markdown: `![Caption](image_path)`.
-
-Format the document in rich, publication-grade GitHub-flavored Markdown.
-
----
-RECORDINGS & SESSIONS CONTEXT:
+SOURCE SESSION TRANSCRIPTS & SOPs:
 {context_str}
 """
-    parts = [{"text": prompt}]
-    sud_content, _ = call_gemini_rest(parts, model_name)
-    return sanitize_markdown_mermaid(sud_content.strip())
+    part1_md, used_model = call_gemini_rest([{"text": part1_prompt}], model_name)
+    part1_md = sanitize_markdown_mermaid(part1_md.strip())
+    part1_headings_outline = "\n".join(re.findall(r'^#{1,2}\s+.+$', part1_md, re.MULTILINE)[:20])
+
+    part2_prompt = f"""
+You are continuing the **Layman-to-Expert Technical Understanding Book** for Workspace "{app_name}".
+Part I has already covered the Book Overview, Complete Book Map, Foundations, and initial topic chapters.
+Now author **PART II (All Remaining Session Topics + End-to-End Integration, Debugging Guide, Reference Cheatsheet & Practice Labs)** in full depth, continuing chapter numbering seamlessly from Part I without repeating Part I content.
+
+PART I HEADINGS ALREADY WRITTEN (continue numbering cleanly after these):
+{part1_headings_outline}
+
+{screenshots_str}
+{topics_instruction}
+{pedagogical_pillars}
+{mermaid_rules}
+
+PART II REQUIRED ORGANIC SECTIONS (100% GROUNDED IN THE WORKSPACE DOMAIN):
+1. **Remaining Topic Chapters**: Deeply teach EVERY remaining session and technical concept not yet finished in Part I using the exact 3-layer progression (Plain-English Intuition -> Annotated Step-by-Step Code & Mechanics -> Expert Internals & Best Practices). Include custom Mermaid diagrams (`sequenceDiagram`, `flowchart TD`, or `stateDiagram-v2`) and verified screenshots where helpful.
+2. **Putting It All Together (End-to-End Integration Workflow)**: Show with a concrete end-to-end walkthrough and `flowchart TD` diagram how all topics/sessions in "{app_name}" connect together in a real working project—strictly using ONLY technologies covered in the workspace!
+3. **Debugging, Common Mistakes & Troubleshooting Playbook**: Include a `graph TD` troubleshooting decision tree + Markdown table (`Symptom / What Went Wrong` | `Why It Happens (Plain English)` | `How to Inspect & Fix It`) grounded strictly in realistic issues for these exact technologies.
+4. **Master Reference Cheatsheet & Plain-English-to-Expert Glossary**: Structured quick-reference syntax/concept tables + clear glossary defining key terms in both everyday words and technical precision.
+5. **Guided Practice Exercises (Beginner -> Intermediate -> Expert)**: 3–6 hands-on mini-tasks grounded in the video topics so readers can verify their mastery.
+
+SOURCE SESSION TRANSCRIPTS & SOPs:
+{context_str}
+"""
+    try:
+        part2_md, _ = call_gemini_rest([{"text": part2_prompt}], used_model or model_name)
+        if part2_md and part2_md.strip():
+            combined = part1_md + "\n\n---\n\n" + sanitize_markdown_mermaid(part2_md.strip())
+            return sanitize_markdown_mermaid(combined)
+    except Exception as e2:
+        print(f"[TUD Part II Note] Returning Part I after Part II exception: {e2}")
+
+    return part1_md
 
 
 def generate_standard_operating_procedure(
@@ -619,70 +1016,77 @@ def generate_standard_operating_procedure(
     model_name: Optional[str] = None
 ) -> str:
     """
-    Generates an actionable, highly detailed, video-tailored Standard Operating Procedure (SOP) / Runbook
-    with procedural flowcharts, decision trees, exact commands, and step screenshots.
+    Generates an actionable, beginner-accessible yet technically exhaustive SOP / Practical Playbook
+    strictly grounded in the video transcript, avoiding fake enterprise/DevOps boilerplate.
     """
     frames_context = ""
     if visual_frames:
-        frame_items = []
-        for f in visual_frames:
-            img = f.get("image_path")
-            ts = f.get("timestamp_formatted", "00:00")
-            vis = f.get("visual_summary", "Operational step screen")
-            if img:
-                frame_items.append(f"- Step Screenshot [{ts}]: {img} (Context: {vis})")
+        sampled_frames = _sample_evenly([f for f in visual_frames if f.get("image_path")], max_count=28)
+        frame_items = [
+            f"- Frame [{f.get('timestamp_formatted', '00:00')}]: {f.get('image_path')} ({f.get('visual_summary', 'Step screen')})"
+            for f in sampled_frames
+        ]
         if frame_items:
-            frames_context = "AVAILABLE STEP SCREENSHOTS TO EMBED:\n" + "\n".join(frame_items) + "\n\nCRITICAL INSTRUCTION FOR SOP IMAGES: In the procedural execution steps, wherever a console, terminal, or UI appeared in the video, embed the screenshot directly: ![Step Verification Screenshot](image_path).\n"
+            frames_context = (
+                "AVAILABLE VERIFIED SCREENSHOTS FROM VIDEO (SKIP ANY MEMES/B-ROLL):\n"
+                + "\n".join(frame_items)
+                + "\n\nIMAGE PLACEMENT RULE: Embed matching technical screenshots on their OWN blank-line-separated paragraph (`![Clear Description of What Screen Shows](/media/db/<id>/)`). NEVER put image markdown inside bullet items or tables.\n"
+            )
 
     prompt = f"""
-You are a Principal Site Reliability Engineer (SRE), Lead DevOps Architect, and Systems Operations Specialist.
-Conduct a DEEP OPERATIONAL ANALYSIS of the recording and generate a PRODUCTION-GRADE, HIGHLY ACTIONABLE Standard Operating Procedure (SOP) / Runbook for:
-- System / Application: {app_name}
-- Operation / Session: {session_name}
-- SME / Lead Engineer: {sme_name or 'Lead SRE'}
+You are a Master Technical Educator & Senior Practitioner writing an actionable **Standard Operating Procedure (SOP) & Practical Implementation Guide** for:
+- Workspace: {app_name}
+- Session / Topic: {session_name}
+- Author / SME: {sme_name or 'Subject Matter Expert'}
 
 {frames_context}
 
-CRITICAL OPERATIONAL OBJECTIVES:
-1. DISTINCT, VIDEO-TAILORED OPERATIONAL STRUCTURE (NO RIGID OR COOKIE-CUTTER TEMPLATES):
-   - This SOP must have a COMPLETELY DIFFERENT structure from the SUD. It must NOT repeat architectural overviews; it is a HANDS-ON, EXECUTABLE RUNBOOK.
-   - Do NOT force a rigid generic template. Structure the procedure dynamically based on the exact operational workflow demonstrated or instructed in the video.
-   - Tailor the sections directly to what was shown:
-     * If the video is an Initial Setup / Provisioning Guide: structure with Pre-flight Environment Prerequisites, IAM & Credential configuration, CLI Toolchain setup, Cluster / Resource Creation, Manifest Deployment, Verification Assertions, and Day-2 Operations.
-     * If the video is an Operational Maintenance / Update / Migration: structure with Pre-maintenance Health Validation, Maintenance Window Triggers, Execution Steps, Traffic Shifting, Canary Validation, and Zero-Downtime Rollback.
-     * If the video is Troubleshooting / Incident Response: structure with Incident Triaging, Log & Metric Telemetry Inspection, Fault Isolation, Remediation Actions, and Post-Mortem Verification.
+CRITICAL GROUNDING & ANTI-BOILERPLATE RULES (READ CAREFULLY):
+1. ZERO HALLUCINATED INFRASTRUCTURE: Base 100% of tools, files, commands, code, prerequisites, checks, and fixes on what is ACTUALLY taught in the video transcript below.
+   - If the video is a frontend tutorial (HTML/CSS/JS), software setup, data lesson, or API walkthrough: DO NOT invent fake enterprise Git workflows (`git checkout HEAD~1`), fake workspace paths (`/workspace/...`), fake CDN purges, fake P1-30m SLAs, databases, or Vault secrets unless those exact things are in the video!
+2. DUAL-AUDIENCE CLARITY (LAYMAN TO EXPERT):
+   - Every section must be crystal-clear for a complete beginner (plain-English "Why We Do This", everyday analogies, zero unexplained jargon, line-by-line explanation of code/settings) AND deeply valuable for an experienced engineer (exact syntax, mental models, edge cases, best practices, verification checks).
+3. FULL TIMELINE COVERAGE: Cover EVERY topic, concept, example, and demo from `00:00` through the final timestamp in the transcript—never stop partway through!
 
-2. MANDATORY OPERATIONAL MERMAID.JS FLOWCHARTS & DECISION TREES (INCLUDE AT LEAST 1 TO 2 DIAGRAMS):
-   You MUST include:
-   - Diagram 1: Visual Procedural Flowchart showing sequential execution gates, milestone approvals, and automated checks (`flowchart TD`).
-   - Diagram 2: Troubleshooting Decision Tree / Remediation Flowchart mapping potential failure symptoms to recovery actions (`graph TD`).
+RECOMMENDED SOP STRUCTURE (ADAPT SECTION DETAILS ORGANICALLY TO THE VIDEO TOPIC):
+# Standard Operating Procedure: {session_name}
 
-   *** CRITICAL MERMAID SYNTAX RULES ***:
-   - ALWAYS enclose EVERY node text in double quotes inside brackets: `Step1["Run kubectl get pods -A"] --> Check1{"All Pods Running?"}`.
-   - Decision branches: `Check1 -->|"Yes"| Step2["Proceed to Ingress Setup"]` and `Check1 -->|"No"| Fix1["Inspect Describe Pods & Logs"]`.
-   - NEVER leave unquoted slashes (/), parentheses (), colons (:), or dashes (-) inside node names or edge labels.
+## 1. Purpose, Plain-English Summary & Document Overview
+- Explain in 2–3 jargon-free sentences what this guide helps the reader understand and do, plus a clean metadata table (`Workspace`, `Session`, `SME / Instructor`, `Audience: Beginners to Experienced Engineers`, `Scope`).
 
-3. READY-TO-COPY TERMINAL COMMANDS & CONFIGURATION SNIPPETS:
-   - Provide exact, ready-to-run terminal commands (e.g., `aws`, `kubectl`, `helm`, `docker`, `curl`, `git`, `python`, `npm`), including real flags and arguments discussed in the video.
-   - Provide exact configuration file snippets (YAML, JSON, .env, HCL/Terraform) with parameter commentary.
-   - For every major step, include:
-     * **Exact Command / Action**
-     * **Expected Output Signature** (stdout / UI state)
-     * **Health Check & Verification Assertion**
-     * **Immediate Rollback Trigger** if step fails
+## 2. Visual Workflow & Concept Map
+Include a valid `flowchart TD` Mermaid diagram (using `subgraph SG_...["..."]` and quoted node labels `"..."`) mapping the real logical progression or execution steps shown in the video. Explain the flow briefly in plain English right underneath.
 
-4. COMPREHENSIVE TROUBLESHOOTING & EMERGENCY ROLLBACK:
-   - Provide a granular troubleshooting matrix mapping symptoms and error codes seen in the video to root causes and fixes.
-   - Provide an explicit reverse rollback procedure with commands to return the system safely to its previous stable state.
+## 3. Prerequisites & Tools Actually Used
+Compact Markdown table listing ONLY the tools, editors, browsers, extensions, runtimes, or accounts actually used or shown in this recording (plus how a beginner opens/prepares them).
 
-5. EMBED STEP SCREENSHOTS:
-   - Embed the relevant screenshots directly at the operational step where the console, terminal, or UI appeared: `![Step Verification Screenshot](image_path)`.
+## 4. Complete Step-by-Step Guide & Technical Deep Dive (00:00 to End)
+Break the ENTIRE video chronologically into clear sequential steps (`### Step 1: ...`, `### Step 2: ...`, continuing cleanly through EVERY topic covered in the video!).
+For EACH step include:
+- **In Plain English (Why This Matters):** Simple explanation or analogy so a layman grasps the goal immediately.
+- **What To Do / Exact Code & Syntax:** Copyable code snippet, command, configuration, or click sequence faithfully reflecting the video, with line-by-line plain-English notes explaining every important keyword, tag, selector, or rule.
+- **What You Should See (Verification Check):** Concrete check (browser preview, DevTools inspect, console output, terminal output, or UI state) proving the step worked.
+- **Common Mistake & Quick Fix**
+- Embed a matching non-meme screenshot on its own line below the step when one exists.
 
-Format the SOP in actionable, high-clarity GitHub-flavored Markdown.
+## 5. Under-the-Hood Concepts, Best Practices & Anti-Patterns
+Summarize the deeper technical rules, pros/cons, and expert takeaways taught in the video in a clean table (`Concept / Pattern` | `When & Why to Use It` | `Avoid This Pitfall`).
+
+## 6. End-to-End Verification Checklist & Practice Task
+Actionable checklist confirming everything taught works end-to-end, plus one practical mini-check the reader can try themselves.
+
+## 7. Grounded Troubleshooting & Undo / Recovery Guide
+- Include a crisp `graph TD` decision flowchart for real mistakes learners/engineers encounter on this topic.
+- Include a Markdown table (`What Went Wrong` | `Why It Happened (Plain English)` | `How to Inspect & Fix / Undo It`) grounded strictly in the actual tools/language covered.
+
+*** STRICT MERMAID SYNTAX RULES ***:
+- ALWAYS enclose EVERY node label in double quotes: `S1["Step 1: Create File"] --> Check1{{"Works as Expected?"}}`.
+- Edge labels quoted: `Check1 -->|"Yes"| S2["Next Step"]`.
+- Subgraphs always use alphanumeric IDs: `subgraph SG_Step1["Phase 1: Basics"]`.
 
 ---
-Session Spoken Dialogue & Context:
-{transcript_text}
+COMPLETE VIDEO TRANSCRIPT (COVER EVERY CONCEPT FROM START TO END):
+{transcript_text[:55000]}
 """
     parts = [{"text": prompt}]
     sop_content, _ = call_gemini_rest(parts, model_name)
@@ -1065,3 +1469,337 @@ Do not output any text before or after the JSON block.
         result["updated_content"] = sanitize_markdown_mermaid(result["updated_content"])
         
     return result
+
+
+def enrich_standard_operating_procedure(
+    existing_sop: str,
+    transcript_text: str,
+    app_name: str,
+    session_name: str,
+    sme_name: Optional[str] = None,
+    visual_frames: Optional[List[Dict[str, Any]]] = None,
+    model_name: Optional[str] = None
+) -> str:
+    """Enriches an existing SOP with deeper Layman-to-Expert explanations, grounded examples, checks, troubleshooting, and diagrams."""
+    frames_context = ""
+    if visual_frames:
+        sampled_frames = _sample_evenly([f for f in visual_frames if f.get("image_path")], max_count=24)
+        lines = [
+            f"- Frame [{f.get('timestamp_formatted', '00:00')}]: {f.get('image_path')} ({f.get('visual_summary', 'Step capture')})"
+            for f in sampled_frames
+        ]
+        if lines:
+            frames_context = (
+                "EMBEDDABLE VISUAL STEP SCREENSHOTS (SKIP ANY MEMES/B-ROLL; PLACE ON OWN PARAGRAPH LINE):\n"
+                + "\n".join(lines)
+            )
+
+    prompt = f"""
+You are a Master Technical Educator & Senior Practitioner enriching an existing SOP / Practical Guide so that BOTH a complete beginner (layman) and a senior engineer can master every detail of:
+- Workspace: {app_name}
+- Session: {session_name}
+- SME / Owner: {sme_name or 'Subject Matter Expert'}
+
+{frames_context}
+
+ENRICHMENT REQUIREMENTS (ZERO HALLUCINATION + LAYMAN-TO-EXPERT DEPTH):
+1. STRICT SOURCE GROUNDING: Preserve every accurate step, code example, explanation, and relevant screenshot from the current SOP while filling in any late-video topics from the full transcript. NEVER invent unrelated backend servers, databases, Express, PostgreSQL, Vault, fake Git rollbacks, or fake SLAs not actually present in the transcript!
+2. LAYMAN-TO-EXPERT UPGRADE FOR EVERY STEP:
+   - Ensure every concept starts with **In Plain English (Why We Do This)** using everyday analogies and zero unexplained jargon.
+   - Annotate every command, tag, syntax rule, or UI step so beginners know what each piece means, while adding **Pro Tips & Under-the-Hood Notes** for experts.
+   - Add clear **How to Verify It Worked** checks and **Common Beginner Mistakes & Fixes**.
+3. ADAPTIVE STRUCTURE & CLEAN DIAGRAMS:
+   - Keep a clean TOC/overview, at least one valid `flowchart TD` operational/concept diagram, AND a valid `graph TD` troubleshooting tree + grounded troubleshooting table (`What Went Wrong` | `Plain-English Cause` | `Exact Fix`).
+   - Place any embedded screenshots cleanly on their OWN blank-line-separated paragraph (`![Caption](image_path)`).
+   - Ensure Mermaid syntax ALWAYS quotes node text `N["Label"]` and edge labels `|"Action"|`.
+
+EXISTING SOP TO ENRICH:
+```markdown
+{existing_sop}
+```
+
+FULL SOURCE TRANSCRIPT CONTEXT:
+{transcript_text[:40000]}
+
+Output ONLY the complete enriched GitHub-flavored Markdown SOP.
+"""
+    raw_text, _ = call_gemini_rest([{"text": prompt}], model_name)
+    return sanitize_markdown_mermaid(raw_text.strip())
+
+
+def workspace_copilot_qa(
+    workspace_name: str,
+    workspace_domain: str,
+    question: str,
+    sessions_context: List[Dict[str, Any]],
+    tud_content: str = "",
+    chat_history: Optional[List[Dict[str, str]]] = None,
+    model_name: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Answers technical Q&A across an entire Workspace's transcripts, SOPs, enriched SOPs, and TUD."""
+    ctx_blocks = []
+    if tud_content.strip():
+        ctx_blocks.append(f"=== WORKSPACE TUD / SUD ===\n{tud_content[:8000]}")
+    for s in sessions_context:
+        parts = [f"=== SESSION: {s.get('name', 'Session')} (Status: {s.get('status', '')}) ==="]
+        if s.get("transcript"):
+            parts.append(f"[Transcript Excerpt]:\n{s['transcript'][:4500]}")
+        if s.get("sop"):
+            parts.append(f"[SOP / Enriched SOP]:\n{s['sop'][:4500]}")
+        ctx_blocks.append("\n".join(parts))
+
+    history_str = ""
+    if chat_history:
+        history_str = "\n".join(
+            f"{'User' if m.get('role') == 'user' else 'Workspace Copilot'}: {m.get('content', '')}"
+            for m in chat_history[-6:]
+        )
+    recent_block = f"RECENT CONVERSATION:\n{history_str}" if history_str else ""
+    kb_block = "\n".join(ctx_blocks)
+
+    prompt = f"""
+You are the dedicated AI Technical Copilot for the Workspace "{workspace_name}" ({workspace_domain}).
+Answer the user's question accurately, concisely, and strictly grounded in the Workspace's TUD/SUD, generated SOPs, enriched SOPs, and session transcripts provided below.
+
+RULES:
+- Cite which Session or Document (TUD / SOP / Transcript) supports your answer.
+- Include exact commands, config snippets, or a clean Mermaid diagram if helpful to explain an architecture or workflow.
+- If the Workspace documents do not contain the answer, state clearly what is missing rather than guessing.
+
+{recent_block}
+
+WORKSPACE KNOWLEDGE BASE:
+{kb_block}
+
+USER QUESTION:
+"{question}"
+
+Respond in clear GitHub-flavored Markdown.
+"""
+    raw_text, used_model = call_gemini_rest([{"text": prompt}], model_name)
+    return {
+        "answer_markdown": sanitize_markdown_mermaid(raw_text.strip()),
+        "model_used": used_model,
+    }
+
+
+
+def _normalize_assessment_questions(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Validates and normalizes AI-generated assessment questions across all supported question types."""
+    valid: List[Dict[str, Any]] = []
+    for idx, q in enumerate(items, start=1):
+        if not isinstance(q, dict):
+            continue
+        qtype = str(q.get("type", "single_choice")).strip().lower()
+        if qtype not in {"single_choice", "multi_select", "matching", "case_study"}:
+            qtype = "single_choice"
+        qtext = str(q.get("question", "")).strip()
+        if not qtext:
+            continue
+
+        entry: Dict[str, Any] = {
+            "id": f"q{idx}",
+            "type": qtype,
+            "topic": str(q.get("topic", "Technical Verification")).strip(),
+            "scenario": str(q.get("scenario", "")).strip(),
+            "question": qtext,
+            "explanation": str(q.get("explanation", "Refer to the Technical Understanding Document and SOP.")).strip(),
+            "source_ref": str(q.get("source_ref", "Workspace Knowledge Base")).strip(),
+        }
+
+        if qtype == "matching":
+            left_items = [str(x).strip() for x in (q.get("left_items") or []) if str(x).strip()]
+            right_items = [str(x).strip() for x in (q.get("right_items") or []) if str(x).strip()]
+            raw_matches = q.get("correct_matches") or {}
+            if len(left_items) < 2 or len(right_items) < len(left_items):
+                continue
+            matches = {}
+            for l_idx in range(len(left_items)):
+                r_val = raw_matches.get(str(l_idx), raw_matches.get(l_idx, l_idx))
+                try:
+                    r_int = int(r_val)
+                except Exception:
+                    r_int = l_idx % len(right_items)
+                if r_int < 0 or r_int >= len(right_items):
+                    r_int = l_idx % len(right_items)
+                matches[str(l_idx)] = r_int
+            entry["left_items"] = left_items
+            entry["right_items"] = right_items
+            entry["correct_matches"] = matches
+            valid.append(entry)
+            continue
+
+        options = [str(x).strip() for x in (q.get("options") or []) if str(x).strip()]
+        if len(options) < 2:
+            continue
+        entry["options"] = options
+
+        if qtype == "multi_select" or (qtype == "case_study" and isinstance(q.get("correct_answers"), list)):
+            raw_ans = q.get("correct_answers") or []
+            clean_ans = sorted({int(i) for i in raw_ans if str(i).isdigit() and 0 <= int(i) < len(options)})
+            if not clean_ans:
+                clean_ans = [0]
+            if qtype == "multi_select" and len(clean_ans) < 2 and len(options) >= 2:
+                clean_ans = [0, 1]
+            entry["correct_answers"] = clean_ans
+            entry["is_multi"] = True
+        else:
+            try:
+                ans = int(q.get("correct_answer", 0))
+            except Exception:
+                ans = 0
+            if ans < 0 or ans >= len(options):
+                ans = 0
+            entry["correct_answer"] = ans
+            entry["is_multi"] = False
+
+        valid.append(entry)
+    return valid
+
+
+def generate_workspace_assessment(
+    workspace_name: str,
+    workspace_domain: str,
+    knowledge_sources: List[Dict[str, Any]],
+    tud_content: str = "",
+    question_count: int = 12,
+    model_name: Optional[str] = None,
+) -> List[Dict[str, Any]]:
+    """
+    Generates a balanced technical certification assessment grounded strictly in
+    the Workspace's video transcripts, SOPs, and Technical Understanding Document (TUD).
+    Includes: Choose Best Answer, Multi-Select, Match the Following, and Applied Case Studies.
+    """
+    ctx_parts = []
+    if tud_content.strip():
+        ctx_parts.append(f"=== TECHNICAL UNDERSTANDING DOCUMENT (TUD) ===\n{tud_content[:26000]}")
+    for s in knowledge_sources:
+        block = [f"=== SESSION: {s.get('name', 'Session')} ==="]
+        if s.get("transcript"):
+            block.append(f"[Transcript]:\n{s['transcript'][:14000]}")
+        if s.get("sop"):
+            block.append(f"[Technical SOP / Enriched SOP]:\n{s['sop'][:12000]}")
+        ctx_parts.append("\n\n".join(block))
+
+    kb_context = "\n\n---\n\n".join(ctx_parts)
+    if not kb_context.strip():
+        raise ValueError("Cannot generate assessment without transcripts, SOPs, or TUD content.")
+
+    prompt = f"""
+You are a Principal Engineering Assessment Architect & Technical Examiner for "{workspace_name}" ({workspace_domain}).
+Generate a comprehensive technical mastery assessment of EXACTLY {question_count} rigorous questions grounded strictly in the provided Video Transcripts, Technical SOPs, and Technical Understanding Document (TUD).
+
+MANDATORY QUESTION MIX ({question_count} TOTAL):
+1. **"single_choice"** (Choose the Best Answer — ~35% of questions): 4 realistic technical choices (`options`), 1 exact `correct_answer` integer index (`0..3`).
+2. **"multi_select"** (Choose Multiple Correct Options — ~25% of questions): 4 to 5 choices (`options`), 2 or more `correct_answers` (array of valid integer indices, e.g. `[0, 2]`). Question text should end with `(Select all that apply)`.
+3. **"matching"** (Match the Following — ~15% of questions): 3 to 4 `left_items` (commands, errors, components, or concepts) matched against `right_items` (definitions, ports, outcomes, or remediations) in **shuffled** order so indices do not simply match 0->0, 1->1, with `"correct_matches": {{"0": 2, "1": 0, ...}}`.
+4. **"case_study"** (Applied Engineering Case Study / Troubleshooting Scenario — ~25% of questions): Realistic multi-sentence production/code/ops incident `"scenario"` grounded directly in the workspace docs, followed by a crisp `"question"`, 4 `"options"`, and either `"correct_answer"` (integer) or `"correct_answers"` (list).
+
+EVERY question MUST include:
+- `"explanation"`: Thorough SME-grade rationale explaining why the correct answer(s) are right and why distractors fail (for the SME Answer Key).
+- `"source_ref"`: Exact session name, SOP step, or TUD chapter where the answer is documented.
+
+RETURN ONLY A VALID JSON ARRAY MATCHING THIS EXACT SCHEMA (no markdown backticks):
+[
+  {{
+    "type": "single_choice",
+    "topic": "Environment PATH Setup",
+    "question": "...",
+    "options": ["Option A", "Option B", "Option C", "Option D"],
+    "correct_answer": 1,
+    "explanation": "...",
+    "source_ref": "SOP Step 5.1"
+  }},
+  {{
+    "type": "multi_select",
+    "topic": "Pre-Flight Validation",
+    "question": "Which verification checks prove toolchain readiness? (Select all that apply)",
+    "options": ["Check A", "Check B", "Check C", "Check D"],
+    "correct_answers": [0, 2],
+    "explanation": "...",
+    "source_ref": "TUD Chapter 5"
+  }},
+  {{
+    "type": "matching",
+    "topic": "Component Mapping",
+    "question": "Match each operational step or artifact with its exact technical purpose:",
+    "left_items": ["Item 1", "Item 2", "Item 3"],
+    "right_items": ["Purpose B", "Purpose C", "Purpose A"],
+    "correct_matches": {{"0": 2, "1": 0, "2": 1}},
+    "explanation": "...",
+    "source_ref": "TUD Chapter 2"
+  }},
+  {{
+    "type": "case_study",
+    "topic": "Runtime Path Incident",
+    "scenario": "An engineer installs the runtime and opens a terminal, but invoking the CLI binary fails with 'command not found' despite successful installer completion.",
+    "question": "What root cause and remediation step directly resolves this issue?",
+    "options": ["A", "B", "C", "D"],
+    "correct_answer": 0,
+    "explanation": "...",
+    "source_ref": "SOP Troubleshooting Matrix"
+  }}
+]
+
+KNOWLEDGE BASE CONTEXT:
+{kb_context[:52000]}
+"""
+    raw_text, _ = call_gemini_rest(
+        [{"text": prompt}],
+        model_name,
+        response_mime_type="application/json",
+    )
+    cleaned = raw_text.strip()
+    if cleaned.startswith("```"):
+        cleaned = re.sub(r'^```(?:json)?\s*', '', cleaned)
+        cleaned = re.sub(r'\s*```$', '', cleaned)
+
+    parsed = None
+    match = re.search(r'\[[\s\S]*\]', cleaned)
+    if match:
+        candidate = match.group(0)
+        try:
+            parsed = json.loads(candidate)
+        except Exception:
+            # Strip trailing commas and attempt recovery per balanced top-level object
+            repaired = re.sub(r',\s*([\]\}])', r'\1', candidate)
+            try:
+                parsed = json.loads(repaired)
+            except Exception:
+                objs = []
+                depth = 0
+                start_i = None
+                in_str = False
+                esc = False
+                for idx_c, ch in enumerate(repaired):
+                    if esc:
+                        esc = False
+                        continue
+                    if ch == "\\" and in_str:
+                        esc = True
+                        continue
+                    if ch == '"':
+                        in_str = not in_str
+                        continue
+                    if not in_str:
+                        if ch == "{":
+                            if depth == 0:
+                                start_i = idx_c
+                            depth += 1
+                        elif ch == "}":
+                            depth -= 1
+                            if depth == 0 and start_i is not None:
+                                chunk = repaired[start_i : idx_c + 1]
+                                try:
+                                    objs.append(json.loads(chunk))
+                                except Exception:
+                                    pass
+                                start_i = None
+                parsed = objs
+
+    if not parsed or not isinstance(parsed, list):
+        raise ValueError("Gemini did not return a valid JSON array for assessment questions.")
+    normalized = _normalize_assessment_questions(parsed)
+    if not normalized:
+        raise ValueError("Generated assessment produced zero valid questions.")
+    return normalized

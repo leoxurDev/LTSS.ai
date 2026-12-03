@@ -1,88 +1,140 @@
 {% extends "base.html" %}
 
-{% block title %}Dashboard - LTSS Applications{% endblock %}
+{% block title %}Home - LTSS Workspaces{% endblock %}
 
 {% block content %}
-<div class="space-y-8">
-  <!-- Header / Action bar (macOS Glassmorphic Window Header) -->
+<div class="space-y-6">
+  <!-- Home Page Header / Action Bar -->
   <div class="glass-card-elevated p-6 sm:p-7 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-5 relative overflow-hidden">
     <div class="flex items-start sm:items-center space-x-4">
       <div class="w-12 h-12 rounded-2xl bg-gradient-to-tr from-brand-600 via-indigo-600 to-purple-600 flex items-center justify-center text-white shadow-lg shadow-brand-500/25 flex-shrink-0">
-        <i class="fa-solid fa-layer-group text-xl"></i>
+        <i class="fa-solid fa-house text-xl"></i>
       </div>
       <div>
-        <div class="flex items-center space-x-2.5">
-          <h1 class="text-2xl font-bold text-slate-900 tracking-tight">Applications &amp; Knowledge Repositories</h1>
-          <span class="hidden sm:inline-flex px-2.5 py-0.5 rounded-full text-[10px] font-bold apple-intelligence-badge">macOS Engine</span>
+        <div class="flex flex-wrap items-center gap-2">
+          <h1 class="text-2xl font-bold text-slate-900 tracking-tight">Workspaces</h1>
+          <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-brand-50 text-brand-700 border border-brand-200">
+            {{ perms.role_label if perms else 'User' }}
+          </span>
+          {% if perms and perms.is_readonly %}
+          <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200">
+            <i class="fa-solid fa-eye mr-1"></i> Read-Only Access
+          </span>
+          {% endif %}
         </div>
-        <p class="text-xs text-slate-500 mt-1">Manage enterprise systems, ingest session recordings, and collaborate with Multimodal AI Copilot.</p>
+        <p class="text-xs text-slate-500 mt-1">Select a Workspace to upload session videos, review transcripts, generate Technical SOPs, and synthesize topic-focused Technical Understanding Documents (TUD).</p>
       </div>
     </div>
     
     <div class="flex items-center space-x-3">
+      {% if perms and perms.can_manage_settings %}
       <a href="/settings" class="px-4 py-2.5 text-xs font-semibold text-slate-700 bg-white/80 hover:bg-white rounded-xl border border-white/80 shadow-xs hover:shadow-sm transition-all flex items-center space-x-2">
         <i class="fa-solid fa-sliders text-slate-400"></i>
-        <span>Settings</span>
+        <span>Settings &amp; Roles</span>
       </a>
+      {% endif %}
+      {% if not perms or perms.can_create_workspace %}
       <button onclick="document.getElementById('createAppModal').classList.remove('hidden')"
         class="px-5 py-2.5 bg-gradient-to-r from-brand-600 to-indigo-600 hover:from-brand-700 hover:to-indigo-700 text-white text-xs font-semibold rounded-xl shadow-lg shadow-brand-600/20 hover:shadow-brand-600/30 transition-all flex items-center space-x-2 active:scale-95">
         <i class="fa-solid fa-plus"></i>
-        <span>New Application</span>
+        <span>New Workspace</span>
       </button>
+      {% endif %}
     </div>
   </div>
 
-  <!-- Metric Quick Cards (Apple Glass Tiles) -->
-  <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+  <!-- Simple 4-Step User Workflow Strip -->
+  <div class="glass-card p-4 border border-white/80">
+    <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+      <div class="flex items-center space-x-2.5 bg-white/60 rounded-xl px-3 py-2 border border-white/80">
+        <span class="w-6 h-6 rounded-lg bg-brand-600 text-white font-bold flex items-center justify-center text-[11px] flex-shrink-0">1</span>
+        <div class="min-w-0">
+          <div class="font-bold text-slate-800 truncate">Open Workspace</div>
+          <div class="text-[10px] text-slate-500 truncate">Group system sessions</div>
+        </div>
+      </div>
+      <div class="flex items-center space-x-2.5 bg-white/60 rounded-xl px-3 py-2 border border-white/80">
+        <span class="w-6 h-6 rounded-lg bg-indigo-600 text-white font-bold flex items-center justify-center text-[11px] flex-shrink-0">2</span>
+        <div class="min-w-0">
+          <div class="font-bold text-slate-800 truncate">Upload Session Video</div>
+          <div class="text-[10px] text-slate-500 truncate">File, Drive, SharePoint or URL</div>
+        </div>
+      </div>
+      <div class="flex items-center space-x-2.5 bg-white/60 rounded-xl px-3 py-2 border border-white/80">
+        <span class="w-6 h-6 rounded-lg bg-sky-600 text-white font-bold flex items-center justify-center text-[11px] flex-shrink-0">3</span>
+        <div class="min-w-0">
+          <div class="font-bold text-slate-800 truncate">Transcript &amp; Tech SOP</div>
+          <div class="text-[10px] text-slate-500 truncate">Edit, export &amp; generate SOP</div>
+        </div>
+      </div>
+      <div class="flex items-center space-x-2.5 bg-white/60 rounded-xl px-3 py-2 border border-white/80">
+        <span class="w-6 h-6 rounded-lg bg-emerald-600 text-white font-bold flex items-center justify-center text-[11px] flex-shrink-0">4</span>
+        <div class="min-w-0">
+          <div class="font-bold text-slate-800 truncate">Topic-Filtered TUD</div>
+          <div class="text-[10px] text-slate-500 truncate">Synthesize relevant topics only</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Metric Quick Cards -->
+  <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
     <div class="glass-card p-5 hover:translate-y-[-2px] transition-all flex items-center space-x-4 group">
-      <div class="w-12 h-12 rounded-2xl bg-indigo-50/80 text-indigo-600 border border-indigo-100 flex items-center justify-center text-xl shadow-xs group-hover:scale-105 transition-transform">
+      <div class="w-11 h-11 rounded-2xl bg-indigo-50/80 text-indigo-600 border border-indigo-100 flex items-center justify-center text-lg shadow-xs">
         <i class="fa-solid fa-layer-group"></i>
       </div>
       <div>
         <div class="text-2xl font-bold text-slate-900 font-mono">{{ applications|length }}</div>
-        <div class="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">Applications</div>
+        <div class="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">Workspaces</div>
       </div>
     </div>
 
     <div class="glass-card p-5 hover:translate-y-[-2px] transition-all flex items-center space-x-4 group">
-      <div class="w-12 h-12 rounded-2xl bg-sky-50/80 text-sky-600 border border-sky-100 flex items-center justify-center text-xl shadow-xs group-hover:scale-105 transition-transform">
+      <div class="w-11 h-11 rounded-2xl bg-sky-50/80 text-sky-600 border border-sky-100 flex items-center justify-center text-lg shadow-xs">
         <i class="fa-solid fa-video"></i>
       </div>
       <div>
         <div class="text-2xl font-bold text-slate-900 font-mono">{{ total_sessions }}</div>
-        <div class="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">Total Sessions</div>
+        <div class="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">Video Sessions</div>
       </div>
     </div>
 
     <div class="glass-card p-5 hover:translate-y-[-2px] transition-all flex items-center space-x-4 group">
-      <div class="w-12 h-12 rounded-2xl bg-emerald-50/80 text-emerald-600 border border-emerald-100 flex items-center justify-center text-xl shadow-xs group-hover:scale-105 transition-transform">
+      <div class="w-11 h-11 rounded-2xl bg-emerald-50/80 text-emerald-600 border border-emerald-100 flex items-center justify-center text-lg shadow-xs">
         <i class="fa-solid fa-file-shield"></i>
       </div>
       <div>
         <div class="text-2xl font-bold text-slate-900 font-mono">{{ total_documents }}</div>
-        <div class="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">SUD / SOP Docs</div>
+        <div class="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">TUD / SOP Docs</div>
       </div>
     </div>
 
     <div class="glass-card p-5 hover:translate-y-[-2px] transition-all flex items-center space-x-4 group">
-      <div class="w-12 h-12 rounded-2xl bg-amber-50/80 text-amber-600 border border-amber-100 flex items-center justify-center text-xl shadow-xs group-hover:scale-105 transition-transform">
+      <div class="w-11 h-11 rounded-2xl bg-amber-50/80 text-amber-600 border border-amber-100 flex items-center justify-center text-lg shadow-xs">
         <i class="fa-solid fa-signature"></i>
       </div>
       <div>
         <div class="text-2xl font-bold text-slate-900 font-mono">{{ pending_approvals }}</div>
-        <div class="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">Pending SME Sign-offs</div>
+        <div class="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">Pending Approvals</div>
       </div>
     </div>
   </div>
 
-  <!-- Applications Grid -->
+  <!-- Workspaces Grid -->
   <div>
-    <div class="flex items-center justify-between mb-4">
+    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
       <div class="flex items-center space-x-2">
-        <i class="fa-solid fa-server text-brand-600 text-xs"></i>
-        <h2 class="text-base font-bold text-slate-900">Active Enterprise Systems</h2>
+        <i class="fa-solid fa-cubes text-brand-600 text-xs"></i>
+        <h2 class="text-base font-bold text-slate-900">Your Workspaces</h2>
+        <span class="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-white/80 text-slate-600 border border-white/80 shadow-xs">{{ applications|length }} total</span>
       </div>
-      <span class="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-white/80 text-slate-600 border border-white/80 shadow-xs">{{ applications|length }} total</span>
+      <div class="relative w-full sm:w-64">
+        <span class="absolute inset-y-0 left-0 pl-3 flex items-center text-slate-400 text-xs">
+          <i class="fa-solid fa-magnifying-glass"></i>
+        </span>
+        <input type="text" id="workspaceSearchInput" oninput="filterWorkspaces()" placeholder="Filter workspaces..."
+          class="w-full pl-9 pr-3 py-2 bg-white/80 border border-white/80 rounded-xl text-xs focus:ring-2 focus:ring-brand-500 focus:bg-white focus:outline-none shadow-xs">
+      </div>
     </div>
 
     {% if applications|length == 0 %}
@@ -90,26 +142,28 @@
       <div class="w-16 h-16 rounded-3xl bg-indigo-50/90 text-brand-600 flex items-center justify-center text-2xl mx-auto mb-4 shadow-inner">
         <i class="fa-solid fa-cubes"></i>
       </div>
-      <h3 class="text-base font-bold text-slate-900 mb-1">No Applications Created Yet</h3>
+      <h3 class="text-base font-bold text-slate-900 mb-1">No Workspaces Created Yet</h3>
       <p class="text-xs text-slate-500 max-w-md mx-auto mb-6">
-        Create your first enterprise system to organize knowledge transfer recordings, transcripts, SUDs, and enriched SOPs.
+        Create your first Workspace to upload video recordings, generate technical SOPs, and synthesize topic-focused Technical Understanding Documents (TUD).
       </p>
+      {% if not perms or perms.can_create_workspace %}
       <button onclick="document.getElementById('createAppModal').classList.remove('hidden')"
         class="px-5 py-2.5 bg-brand-600 hover:bg-brand-700 text-white text-xs font-semibold rounded-xl shadow-md transition-all inline-flex items-center space-x-2">
         <i class="fa-solid fa-plus"></i>
-        <span>Create Application</span>
+        <span>Create Workspace</span>
       </button>
+      {% endif %}
     </div>
     {% else %}
-    <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+    <div id="workspacesGrid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
       {% for app in applications %}
-      <div class="glass-card hover:translate-y-[-3px] transition-all duration-300 overflow-hidden flex flex-col justify-between group">
+      <div class="workspace-card glass-card hover:translate-y-[-3px] transition-all duration-300 overflow-hidden flex flex-col justify-between group" data-search="{{ app.name.lower() }} {{ (app.domain or '').lower() }} {{ (app.description or '').lower() }}">
         <div class="p-6">
           <div class="flex items-start justify-between gap-2 mb-3">
             <span class="px-2.5 py-1 text-[11px] font-semibold rounded-lg bg-white/90 text-brand-700 border border-brand-100 shadow-xs">
               {{ app.domain or 'Enterprise' }}
             </span>
-            <span class="text-[11px] text-slate-400 font-medium bg-slate-100/70 px-2 py-0.5 rounded-full">
+            <span class="text-[11px] text-slate-500 font-medium bg-slate-100/80 px-2.5 py-0.5 rounded-full">
               {{ app.sessions|length }} Sessions
             </span>
           </div>
@@ -119,7 +173,7 @@
           </h3>
 
           <p class="text-xs text-slate-600 line-clamp-2 mb-4 leading-relaxed">
-            {{ app.description or 'Enterprise system repository for sessions and SUD synthesis.' }}
+            {{ app.description or 'Workspace repository for video sessions, technical SOPs, and TUD synthesis.' }}
           </p>
 
           {% if app.sme_default_email %}
@@ -132,15 +186,17 @@
 
         <div class="px-6 py-3.5 bg-white/40 border-t border-white/60 flex items-center justify-between">
           <a href="/applications/{{ app.id }}" class="text-xs font-semibold text-brand-600 group-hover:text-brand-700 flex items-center space-x-1.5">
-            <span>Open Repository</span>
+            <span>Open Workspace</span>
             <i class="fa-solid fa-arrow-right text-[10px] group-hover:translate-x-1 transition-transform"></i>
           </a>
 
-          <form action="/applications/{{ app.id }}/delete" method="POST" onsubmit="return confirm('Are you sure you want to delete this application and all associated sessions?');">
-            <button type="submit" class="text-slate-400 hover:text-rose-600 p-1.5 rounded-lg hover:bg-rose-50 transition-colors" title="Delete Application">
+          {% if not perms or perms.can_delete_workspace %}
+          <form action="/applications/{{ app.id }}/delete" method="POST" onsubmit="return confirm('Delete this Workspace and all its sessions &amp; documents?');">
+            <button type="submit" class="text-slate-400 hover:text-rose-600 p-1.5 rounded-lg hover:bg-rose-50 transition-colors" title="Delete Workspace">
               <i class="fa-regular fa-trash-can text-xs"></i>
             </button>
           </form>
+          {% endif %}
         </div>
       </div>
       {% endfor %}
@@ -149,7 +205,8 @@
   </div>
 </div>
 
-<!-- Create Application Modal (macOS Frosted Sheet) -->
+{% if not perms or perms.can_create_workspace %}
+<!-- Create Workspace Modal -->
 <div id="createAppModal" class="hidden fixed inset-0 z-50 overflow-y-auto bg-slate-900/40 backdrop-blur-md flex items-center justify-center p-4">
   <div class="glass-card-elevated max-w-md w-full p-6 sm:p-8 shadow-apple-floating border border-white/80 animate-in fade-in duration-200">
     <div class="flex justify-between items-center mb-6 pb-3 border-b border-slate-200/60">
@@ -157,7 +214,7 @@
         <div class="w-7 h-7 rounded-lg bg-brand-50 text-brand-600 flex items-center justify-center text-xs">
           <i class="fa-solid fa-plus"></i>
         </div>
-        <h3 class="text-base font-bold text-slate-900">New Enterprise System</h3>
+        <h3 class="text-base font-bold text-slate-900">Create New Workspace</h3>
       </div>
       <button onclick="document.getElementById('createAppModal').classList.add('hidden')" class="text-slate-400 hover:text-slate-600 p-1">
         <i class="fa-solid fa-xmark text-sm"></i>
@@ -166,27 +223,27 @@
 
     <form action="/applications/create" method="POST" class="space-y-4">
       <div>
-        <label class="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1.5">Application Name *</label>
-        <input type="text" name="name" required placeholder="e.g. Core Banking Gateway, Claims Engine"
+        <label class="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1.5">Workspace Name *</label>
+        <input type="text" name="name" required placeholder="e.g. Core Banking Gateway, Python Platform"
           class="w-full px-3.5 py-2.5 bg-white/80 border border-slate-200/80 rounded-xl text-xs focus:ring-2 focus:ring-brand-500 focus:bg-white focus:outline-none shadow-xs">
       </div>
 
       <div>
-        <label class="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1.5">Business Domain / Category</label>
-        <input type="text" name="domain" placeholder="e.g. Finance, Healthcare, Logistics, Telecom"
+        <label class="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1.5">Technical Domain / Category</label>
+        <input type="text" name="domain" placeholder="e.g. Engineering, SRE, Payments, Data Platform"
           class="w-full px-3.5 py-2.5 bg-white/80 border border-slate-200/80 rounded-xl text-xs focus:ring-2 focus:ring-brand-500 focus:bg-white focus:outline-none shadow-xs">
       </div>
 
       <div>
-        <label class="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1.5">Default SME Technical Authority Email</label>
+        <label class="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1.5">Default SME Approval Email</label>
         <input type="email" name="sme_default_email" placeholder="sme.lead@company.com"
           class="w-full px-3.5 py-2.5 bg-white/80 border border-slate-200/80 rounded-xl text-xs focus:ring-2 focus:ring-brand-500 focus:bg-white focus:outline-none shadow-xs">
-        <p class="text-[10px] text-slate-400 mt-1">SME who will receive approval notifications when documents are updated.</p>
+        <p class="text-[10px] text-slate-400 mt-1">SME who receives review notifications when TUD or SOP documents change.</p>
       </div>
 
       <div>
-        <label class="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1.5">Architecture &amp; Scope Summary</label>
-        <textarea name="description" rows="3" placeholder="Brief overview of application architecture and scope..."
+        <label class="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1.5">Workspace Scope &amp; Summary</label>
+        <textarea name="description" rows="3" placeholder="Describe the technical scope so topic filtering accurately keeps only relevant session topics..."
           class="w-full px-3.5 py-2.5 bg-white/80 border border-slate-200/80 rounded-xl text-xs focus:ring-2 focus:ring-brand-500 focus:bg-white focus:outline-none shadow-xs"></textarea>
       </div>
 
@@ -197,10 +254,23 @@
         </button>
         <button type="submit"
           class="px-5 py-2 bg-gradient-to-r from-brand-600 to-indigo-600 hover:from-brand-700 hover:to-indigo-700 text-white text-xs font-semibold rounded-xl shadow-md transition-all active:scale-95">
-          Create System
+          Create Workspace
         </button>
       </div>
     </form>
   </div>
 </div>
+{% endif %}
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+  function filterWorkspaces() {
+    const q = (document.getElementById('workspaceSearchInput')?.value || '').toLowerCase().trim();
+    document.querySelectorAll('.workspace-card').forEach(card => {
+      const text = card.getAttribute('data-search') || '';
+      card.style.display = text.includes(q) ? 'flex' : 'none';
+    });
+  }
+</script>
 {% endblock %}

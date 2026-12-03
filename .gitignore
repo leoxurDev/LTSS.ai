@@ -23,6 +23,10 @@ static/frames/*
 !static/uploads/.gitkeep
 !static/frames/.gitkeep
 
+# Static build & temporary media staging
+staticfiles/
+tmp_media/
+
 # OS & stray files
 .DS_Store
 **/.DS_Store

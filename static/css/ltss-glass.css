@@ -1,0 +1,331 @@
+/* ==========================================================================
+   LTSS.ai — Minimal Glass Adaptive Design System
+   Scales cleanly from Smartwatch (180px) -> Phone -> Tablet -> Desktop -> Theater (4K+)
+   ========================================================================== */
+
+[x-cloak] {
+  display: none !important;
+}
+
+:root {
+  --bg-canvas: radial-gradient(circle at 12% 10%, rgba(99, 102, 241, 0.14), transparent 42%),
+               radial-gradient(circle at 88% 18%, rgba(14, 165, 233, 0.12), transparent 40%),
+               radial-gradient(circle at 50% 90%, rgba(168, 85, 247, 0.08), transparent 45%),
+               #f3f6fb;
+  --glass-bg: rgba(255, 255, 255, 0.68);
+  --glass-bg-elevated: rgba(255, 255, 255, 0.84);
+  --glass-bg-subtle: rgba(255, 255, 255, 0.44);
+  --glass-border: rgba(255, 255, 255, 0.78);
+  --glass-outline: rgba(15, 23, 42, 0.08);
+  --glass-shadow: 0 10px 34px -10px rgba(15, 23, 42, 0.10), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --text-primary: #0f172a;
+  --text-secondary: #475569;
+  --text-muted: #64748b;
+  --accent: #4f46e5;
+  --accent-soft: rgba(79, 70, 229, 0.12);
+  --accent-grad: linear-gradient(135deg, #4f46e5 0%, #0ea5e9 100%);
+  --code-bg: #0f172a;
+  --code-fg: #e2e8f0;
+
+  /* Fluid multi-display scale: watch -> 4K/theater */
+  --pad-shell: clamp(0.4rem, 1.8vw, 2.25rem);
+  --pad-card: clamp(0.6rem, 1.5vw, 1.75rem);
+  --radius-card: clamp(0.85rem, 1.4vw, 1.5rem);
+  --font-base: clamp(0.76rem, 0.72rem + 0.28vw, 1.08rem);
+  --font-title: clamp(1rem, 0.85rem + 1.15vw, 2.15rem);
+  --font-subtitle: clamp(0.82rem, 0.76rem + 0.45vw, 1.25rem);
+  --container-max: 1480px;
+}
+
+html[data-theme="dark"] {
+  --bg-canvas: radial-gradient(circle at 14% 12%, rgba(99, 102, 241, 0.24), transparent 44%),
+               radial-gradient(circle at 86% 18%, rgba(56, 189, 248, 0.16), transparent 42%),
+               radial-gradient(circle at 50% 92%, rgba(139, 92, 246, 0.14), transparent 48%),
+               #070b14;
+  --glass-bg: rgba(15, 23, 42, 0.62);
+  --glass-bg-elevated: rgba(15, 23, 42, 0.82);
+  --glass-bg-subtle: rgba(30, 41, 59, 0.42);
+  --glass-border: rgba(255, 255, 255, 0.12);
+  --glass-outline: rgba(255, 255, 255, 0.08);
+  --glass-shadow: 0 18px 46px -14px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  --text-primary: #f1f5f9;
+  --text-secondary: #cbd5e1;
+  --text-muted: #94a3b8;
+  --accent: #818cf8;
+  --accent-soft: rgba(129, 140, 248, 0.18);
+  --accent-grad: linear-gradient(135deg, #6366f1 0%, #38bdf8 100%);
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+
+html, body {
+  min-height: 100vh;
+  margin: 0;
+  padding: 0;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", "Segoe UI", Roboto, sans-serif;
+  font-size: var(--font-base);
+  color: var(--text-primary);
+  background: var(--bg-canvas);
+  background-attachment: fixed;
+  overflow-x: hidden;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Theater / Cinema wide mode */
+body.theater-mode {
+  --container-max: min(96vw, 2600px);
+}
+
+.ltss-shell {
+  width: 100%;
+  max-width: var(--container-max);
+  margin-inline: auto;
+  padding-inline: var(--pad-shell);
+}
+
+/* ---------------- Minimal Glass Surfaces ---------------- */
+.glass-nav {
+  position: sticky;
+  top: 0;
+  z-index: 1030;
+  background: var(--glass-bg-elevated);
+  backdrop-filter: blur(22px) saturate(165%);
+  -webkit-backdrop-filter: blur(22px) saturate(165%);
+  border-bottom: 1px solid var(--glass-outline);
+}
+
+.glass-panel {
+  background: var(--glass-bg);
+  backdrop-filter: blur(18px) saturate(155%);
+  -webkit-backdrop-filter: blur(18px) saturate(155%);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-shadow);
+  border-radius: var(--radius-card);
+  padding: var(--pad-card);
+  container-type: inline-size;
+  transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+}
+
+.glass-card-interactive:hover {
+  transform: translateY(-2px);
+  border-color: rgba(99, 102, 241, 0.45);
+}
+
+.glass-pill {
+  background: var(--glass-bg-subtle);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid var(--glass-outline);
+  border-radius: 999px;
+  color: var(--text-primary);
+}
+
+.glass-input {
+  background: var(--glass-bg-subtle) !important;
+  border: 1px solid var(--glass-outline) !important;
+  color: var(--text-primary) !important;
+  border-radius: 0.85rem !important;
+  backdrop-filter: blur(10px);
+}
+.glass-input:focus {
+  border-color: var(--accent) !important;
+  box-shadow: 0 0 0 3px var(--accent-soft) !important;
+}
+
+.btn-glass-primary {
+  background: var(--accent-grad);
+  color: #fff !important;
+  border: none;
+  border-radius: 0.85rem;
+  font-weight: 600;
+  padding: 0.52rem 1rem;
+  box-shadow: 0 6px 18px -6px rgba(79, 70, 229, 0.55);
+  transition: transform 0.15s ease, opacity 0.15s ease;
+}
+.btn-glass-primary:hover { transform: translateY(-1px); opacity: 0.95; }
+.btn-glass-primary:active { transform: scale(0.98); }
+
+.btn-glass-ghost {
+  background: var(--glass-bg-subtle);
+  color: var(--text-primary) !important;
+  border: 1px solid var(--glass-outline);
+  border-radius: 0.85rem;
+  font-weight: 600;
+  padding: 0.48rem 0.9rem;
+  transition: background 0.15s ease;
+}
+.btn-glass-ghost:hover {
+  background: var(--glass-bg-elevated);
+}
+
+.text-muted-adaptive { color: var(--text-muted) !important; }
+.text-secondary-adaptive { color: var(--text-secondary) !important; }
+
+/* Fluid Adaptive Grids */
+.adaptive-grid-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr));
+  gap: clamp(0.65rem, 1.3vw, 1.35rem);
+}
+
+.adaptive-grid-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr));
+  gap: clamp(0.5rem, 1vw, 1rem);
+}
+
+.theater-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: clamp(0.75rem, 1.5vw, 1.5rem);
+}
+@media (min-width: 1200px) {
+  .theater-split.has-sidebar {
+    grid-template-columns: minmax(280px, 340px) minmax(0, 1fr);
+    align-items: start;
+  }
+  .theater-split.editor-dual {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+}
+
+/* Markdown & Mermaid Display Scaling */
+.markdown-body {
+  color: var(--text-primary);
+  line-height: 1.72;
+  overflow-wrap: anywhere;
+}
+.markdown-body h1, .markdown-body h2, .markdown-body h3 {
+  font-weight: 700;
+  margin-top: 1.35em;
+  margin-bottom: 0.55em;
+  letter-spacing: -0.02em;
+}
+.markdown-body h1 { font-size: var(--font-title); }
+.markdown-body h2 { font-size: var(--font-subtitle); border-bottom: 1px solid var(--glass-outline); padding-bottom: 0.3em; }
+.markdown-body pre {
+  background: var(--code-bg);
+  color: var(--code-fg);
+  padding: 0.9rem 1.05rem;
+  border-radius: 0.85rem;
+  overflow-x: auto;
+  font-size: 0.85em;
+}
+.markdown-body code {
+  background: var(--accent-soft);
+  color: var(--accent);
+  padding: 0.12em 0.42em;
+  border-radius: 0.4rem;
+  font-size: 0.88em;
+}
+.markdown-body pre code {
+  background: transparent;
+  color: inherit;
+  padding: 0;
+}
+.markdown-body img {
+  max-width: 100%;
+  height: auto;
+  border-radius: 0.9rem;
+  border: 1px solid var(--glass-outline);
+  margin: 0.75rem 0;
+}
+.markdown-body table {
+  width: 100%;
+  display: block;
+  overflow-x: auto;
+  border-collapse: collapse;
+  margin: 1rem 0;
+}
+.markdown-body th, .markdown-body td {
+  border: 1px solid var(--glass-outline);
+  padding: 0.48rem 0.72rem;
+}
+
+.mermaid-card {
+  background: var(--glass-bg-elevated);
+  border: 1px solid var(--glass-outline);
+  border-radius: 1rem;
+  padding: clamp(0.5rem, 1vw, 1.15rem);
+  margin: 1rem 0;
+  overflow-x: auto;
+  touch-action: pan-x pan-y;
+}
+.mermaid-card svg {
+  max-width: 100%;
+  height: auto;
+  display: block;
+  margin-inline: auto;
+}
+
+/* Modal Glass */
+.modal-content.glass-modal {
+  background: var(--glass-bg-elevated);
+  backdrop-filter: blur(26px) saturate(170%);
+  -webkit-backdrop-filter: blur(26px) saturate(170%);
+  border: 1px solid var(--glass-border);
+  border-radius: 1.35rem;
+  color: var(--text-primary);
+}
+
+/* ---------------- Smartwatch Ultra-Compact Display Mode (< 360px) ---------------- */
+@media (max-width: 359px) {
+  :root {
+    --pad-shell: 0.3rem;
+    --pad-card: 0.5rem;
+    --radius-card: 0.8rem;
+  }
+  .hide-on-watch { display: none !important; }
+  .watch-full-btn { width: 100% !important; justify-content: center; font-size: 0.72rem !important; padding: 0.45rem !important; }
+  .glass-nav .navbar-brand span.brand-sub { display: none; }
+  .adaptive-grid-cards, .adaptive-grid-stats { grid-template-columns: 1fr; gap: 0.45rem; }
+  .btn-glass-primary, .btn-glass-ghost { padding: 0.4rem 0.65rem; font-size: 0.72rem; }
+}
+
+/* ---------------- Large Theater / 4K+ Display Mode (>= 2200px) ---------------- */
+@media (min-width: 2200px) {
+  :root {
+    --container-max: 2400px;
+    --font-base: 1.12rem;
+  }
+  .adaptive-grid-cards {
+    grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+  }
+}
+
+/* Container queries inside glass panels */
+@container (max-width: 320px) {
+  .cq-stack { flex-direction: column !important; align-items: stretch !important; }
+  .cq-hide-narrow { display: none !important; }
+}
+
+/* ---------------- Inline Visual Rich Document Editor ---------------- */
+.rich-toolbar {
+  position: sticky;
+  top: 58px;
+  z-index: 1015;
+  background: var(--glass-bg-elevated);
+  backdrop-filter: blur(18px) saturate(160%);
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
+  border: 1px solid var(--glass-border);
+  border-radius: 0.9rem;
+  padding: 0.45rem 0.6rem;
+  margin-bottom: 0.9rem;
+  box-shadow: var(--glass-shadow);
+}
+
+.rich-editor-surface[contenteditable="true"] {
+  outline: 2px solid var(--accent);
+  outline-offset: 8px;
+  border-radius: 0.9rem;
+  padding: 0.75rem;
+  background: var(--glass-bg-subtle);
+  cursor: text;
+}
+
+.mermaid-edit-btn {
+  display: none;
+}
+.rich-editor-surface[contenteditable="true"] .mermaid-edit-btn {
+  display: inline-block;
+}

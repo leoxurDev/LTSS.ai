@@ -1,0 +1,375 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>{% block title %}LTSS.ai — Knowledge & SOP Workspace{% endblock %}</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%234f46e5'/%3E%3Cstop offset='1' stop-color='%230ea5e9'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='8' fill='url(%23g)'/%3E%3Cpath d='M16 7L7 12l9 5 9-5-9-5zm-9 9l9 5 9-5m-18 4l9 5 9-5' stroke='white' stroke-width='2' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+
+  <!-- Reliable Local Frontend Stack (Zero external dependency failure) -->
+  <link rel="stylesheet" href="{% static 'vendor/bootstrap.min.css' %}">
+  <link rel="stylesheet" href="{% static 'css/ltss-glass.css' %}">
+
+  <script src="{% static 'vendor/htmx.min.js' %}" defer></script>
+  <script src="{% static 'vendor/alpine.min.js' %}" defer></script>
+  <script src="{% static 'vendor/lucide.min.js' %}"></script>
+  <script src="{% static 'js/marked.min.js' %}"></script>
+  <script src="{% static 'js/mermaid.min.js' %}"></script>
+
+  <script>
+    (function() {
+      const savedTheme = localStorage.getItem('ltss_glass_theme') || 'light';
+      document.documentElement.setAttribute('data-theme', savedTheme);
+      if (localStorage.getItem('ltss_theater_mode') === 'true') {
+        document.addEventListener('DOMContentLoaded', () => document.body.classList.add('theater-mode'));
+      }
+    })();
+  </script>
+  {% block extra_head %}{% endblock %}
+</head>
+<body>
+  <nav class="glass-nav navbar navbar-expand-md py-2">
+    <div class="ltss-shell d-flex flex-wrap align-items-center justify-content-between gap-2">
+      <div class="d-flex align-items-center gap-2">
+        <a class="navbar-brand d-flex align-items-center gap-2 text-decoration-none m-0" href="/" style="color: var(--text-primary);">
+          <span class="d-inline-flex align-items-center justify-content-center rounded-3 text-white" style="width: 34px; height: 34px; background: var(--accent-grad); box-shadow: 0 4px 12px rgba(79,70,229,0.35);">
+            <i data-lucide="layers" style="width: 18px; height: 18px;"></i>
+          </span>
+          <span class="fw-bold tracking-tight" style="font-size: clamp(0.95rem, 1.1vw, 1.15rem);">LTSS.ai</span>
+          <span class="brand-sub badge glass-pill fw-semibold px-2 py-1 hide-on-watch" style="font-size: 0.68rem;">Minimal Glass</span>
+        </a>
+      </div>
+
+      {% if request.user.is_authenticated %}
+      <div class="d-flex align-items-center gap-1 gap-sm-2">
+        <!-- Multi-Display Theater & Theme Controls -->
+        <button type="button" onclick="toggleTheaterMode()" title="Toggle Theater / Wide Display Mode"
+          class="btn btn-sm glass-pill px-2 py-1 hide-on-watch d-none d-lg-inline-flex align-items-center gap-1">
+          <i data-lucide="monitor" style="width: 14px; height: 14px;"></i>
+          <span style="font-size: 0.72rem;">Theater</span>
+        </button>
+
+        <button type="button" onclick="toggleGlassTheme()" title="Switch Light / Midnight Glass"
+          class="btn btn-sm glass-pill p-1 px-2 d-inline-flex align-items-center gap-1">
+          <i data-lucide="sparkles" style="width: 14px; height: 14px;"></i>
+        </button>
+
+        <button class="navbar-toggler border-0 glass-pill p-1 px-2 d-md-none" type="button" data-bs-toggle="collapse" data-bs-target="#ltssTopNav" aria-label="Menu">
+          <i data-lucide="menu" style="width: 16px; height: 16px;"></i>
+        </button>
+      </div>
+
+      <div class="collapse navbar-collapse flex-grow-0" id="ltssTopNav">
+        <div class="d-flex flex-column flex-md-row align-items-stretch align-items-md-center gap-2 pt-2 pt-md-0">
+          <a href="/" class="btn btn-sm btn-glass-ghost d-inline-flex align-items-center gap-1.5">
+            <i data-lucide="layout-grid" style="width: 14px; height: 14px;"></i>
+            <span>Workspaces</span>
+          </a>
+
+          {% if perms.can_manage_settings %}
+          <a href="/settings/" class="btn btn-sm btn-glass-ghost d-inline-flex align-items-center gap-1.5">
+            <i data-lucide="sliders-horizontal" style="width: 14px; height: 14px;"></i>
+            <span>Settings &amp; Roles</span>
+          </a>
+          {% endif %}
+
+          {% if perms.can_access_django_admin %}
+          <a href="/admin/" class="btn btn-sm btn-glass-ghost d-inline-flex align-items-center gap-1.5">
+            <i data-lucide="shield-check" style="width: 14px; height: 14px;"></i>
+            <span>Django Admin</span>
+          </a>
+          {% endif %}
+
+          <div class="d-flex align-items-center justify-content-between gap-2 glass-pill px-2.5 py-1">
+            <span class="fw-semibold text-truncate" style="max-width: 130px; font-size: 0.78rem;">
+              {{ request.user.first_name|default:request.user.username }}
+            </span>
+            <span class="badge rounded-pill" style="background: var(--accent-soft); color: var(--accent); font-size: 0.68rem;">
+              {{ perms.role_label }}
+            </span>
+            <a href="/logout/" class="text-danger text-decoration-none d-inline-flex align-items-center ms-1" title="Sign Out">
+              <i data-lucide="log-out" style="width: 14px; height: 14px;"></i>
+            </a>
+          </div>
+        </div>
+      </div>
+      {% endif %}
+    </div>
+  </nav>
+
+  <main class="ltss-shell py-3 py-md-4">
+    {% block content %}{% endblock %}
+  </main>
+
+  <!-- Global Fullscreen Mermaid Inspector Modal (great for Watch -> Theater scaling) -->
+  <div class="modal fade" id="mermaidZoomModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-fullscreen">
+      <div class="modal-content glass-modal">
+        <div class="modal-header border-bottom border-secondary border-opacity-25">
+          <h6 class="modal-title fw-bold">Interactive Architecture &amp; Flowchart View</h6>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+        </div>
+        <div id="mermaidZoomBody" class="modal-body d-flex align-items-center justify-content-center overflow-auto p-3 p-md-5"></div>
+      </div>
+    </div>
+  </div>
+
+  <script src="{% static 'vendor/bootstrap.bundle.min.js' %}"></script>
+
+  <!-- Shared Minimal Glass & Mermaid Sanitizer Engine -->
+  <script>
+    function refreshLucideIcons() {
+      if (window.lucide && typeof window.lucide.createIcons === 'function') {
+        window.lucide.createIcons();
+      }
+    }
+    document.addEventListener('DOMContentLoaded', refreshLucideIcons);
+
+    function toggleGlassTheme() {
+      const curr = document.documentElement.getAttribute('data-theme') || 'light';
+      const next = curr === 'dark' ? 'light' : 'dark';
+      document.documentElement.setAttribute('data-theme', next);
+      localStorage.setItem('ltss_glass_theme', next);
+      document.dispatchEvent(new CustomEvent('ltss:theme-changed', { detail: next }));
+    }
+
+    function toggleTheaterMode() {
+      document.body.classList.toggle('theater-mode');
+      localStorage.setItem('ltss_theater_mode', document.body.classList.contains('theater-mode'));
+    }
+
+    // Shared Client Mermaid Sanitizer + Accurate SVG Error Detector
+    window.sanitizeMermaidClient = function(code) {
+      let src = (code || '').trim();
+      const lines = src.split('\n');
+      const isSequence = lines.length > 0 && /^\s*sequenceDiagram\b/.test(lines[0]);
+      let sgIdx = 0;
+
+      const cleaned = lines.map((line) => {
+        let s = line;
+        if (isSequence) {
+          s = s.replace(/--->>/g, '-->>').replace(/--->/g, '-->');
+        }
+        const sgMatch = s.match(/^(\s*)subgraph\s+(.+?)\s*$/);
+        if (sgMatch && !/^(\s*)subgraph\s+[A-Za-z0-9_]+\s*(\[|\()/.test(s)) {
+          sgIdx += 1;
+          const title = sgMatch[2].replace(/^["']|["']$/g, '').replace(/"/g, "'");
+          s = `${sgMatch[1]}subgraph SG_${sgIdx}["${title}"]`;
+        }
+        return s;
+      });
+      return cleaned.join('\n');
+    };
+
+    window.renderMarkdownAndMermaid = async function(rawText, targetEl) {
+      if (!targetEl) return;
+      if (!rawText || !rawText.trim()) {
+        targetEl.innerHTML = '<p class="text-muted-adaptive fst-italic mb-0">No content generated yet.</p>';
+        return;
+      }
+      if (window.marked) {
+        targetEl.innerHTML = window.marked.parse(rawText);
+      } else {
+        targetEl.textContent = rawText;
+      }
+
+      if (!window.mermaid) return;
+      const isDark = (document.documentElement.getAttribute('data-theme') === 'dark');
+      window.mermaid.initialize({
+        startOnLoad: false,
+        theme: isDark ? 'dark' : 'default',
+        securityLevel: 'loose'
+      });
+
+      const codeBlocks = targetEl.querySelectorAll('pre code.language-mermaid, pre code.mermaid');
+      let counter = 0;
+      for (const codeEl of codeBlocks) {
+        counter += 1;
+        const pre = codeEl.parentElement;
+        const rawCode = codeEl.textContent || '';
+        const sanitized = window.sanitizeMermaidClient(rawCode);
+
+        const wrapper = document.createElement('div');
+        wrapper.className = 'mermaid-card';
+        wrapper.setAttribute('contenteditable', 'false');
+        wrapper.dataset.mermaidRaw = sanitized;
+        wrapper.innerHTML = `
+          <div class="d-flex justify-content-between align-items-center mb-2 gap-2">
+            <span class="badge glass-pill px-2 py-1" style="font-size:0.68rem;">Flowchart / Diagram</span>
+            <div class="d-flex align-items-center gap-1">
+              <button type="button" class="btn btn-sm btn-glass-ghost py-0 px-2 mermaid-edit-btn" style="font-size:0.7rem;" onclick="editMermaidCard(this)">
+                Edit Chart
+              </button>
+              <button type="button" class="btn btn-sm btn-glass-ghost py-0 px-2" style="font-size:0.7rem;" onclick="expandMermaidSvg(this)">
+                Fullscreen
+              </button>
+            </div>
+          </div>
+          <div class="mermaid-svg-slot text-center"></div>
+        `;
+        const slot = wrapper.querySelector('.mermaid-svg-slot');
+
+        try {
+          const graphId = 'ltss_mmd_' + Date.now() + '_' + counter;
+          const result = await window.mermaid.render(graphId, sanitized);
+          const svg = (result && result.svg) ? result.svg : '';
+          // Only reject real Mermaid error SVGs (never match '#id .error-text' CSS rule inside valid flowcharts!)
+          const hasRealError = !svg || svg.includes('Syntax error in text') || svg.includes('class="error-icon"') || svg.includes('class="error-text"');
+          if (hasRealError) {
+            throw new Error('Syntax error in Mermaid SVG');
+          }
+          slot.innerHTML = svg;
+          pre.replaceWith(wrapper);
+        } catch (err) {
+          slot.innerHTML = `<pre class="text-start mb-0"><code>${sanitized.replace(/</g, '&lt;')}</code></pre>`;
+          pre.replaceWith(wrapper);
+        }
+      }
+      refreshLucideIcons();
+    };
+
+    function expandMermaidSvg(btn) {
+      const svgSlot = btn.closest('.mermaid-card')?.querySelector('.mermaid-svg-slot');
+      const modalBody = document.getElementById('mermaidZoomBody');
+      if (svgSlot && modalBody) {
+        modalBody.innerHTML = svgSlot.innerHTML;
+        const svg = modalBody.querySelector('svg');
+        if (svg) {
+          svg.style.width = '100%';
+          svg.style.maxWidth = '1800px';
+          svg.style.height = 'auto';
+        }
+        new bootstrap.Modal(document.getElementById('mermaidZoomModal')).show();
+      }
+    }
+
+    async function editMermaidCard(btn) {
+      const card = btn.closest('.mermaid-card');
+      if (!card) return;
+      const current = card.dataset.mermaidRaw || '';
+      const edited = window.prompt('Edit Mermaid Diagram Definition:', current);
+      if (edited === null || !edited.trim()) return;
+      const sanitized = window.sanitizeMermaidClient(edited);
+      card.dataset.mermaidRaw = sanitized;
+      const slot = card.querySelector('.mermaid-svg-slot');
+      try {
+        const res = await window.mermaid.render('ltss_mmd_edit_' + Date.now(), sanitized);
+        if (res && res.svg && !res.svg.includes('Syntax error in text')) {
+          slot.innerHTML = res.svg;
+        } else {
+          slot.innerHTML = `<pre class="text-start mb-0"><code>${sanitized.replace(/</g, '&lt;')}</code></pre>`;
+        }
+      } catch (e) {
+        slot.innerHTML = `<pre class="text-start mb-0"><code>${sanitized.replace(/</g, '&lt;')}</code></pre>`;
+      }
+    }
+
+    // Inline WYSIWYG DOM -> Markdown lossless serializer
+    window.serializeCanvasToMarkdown = function(rootEl) {
+      if (!rootEl) return '';
+
+      function inlineToMd(node) {
+        if (node.nodeType === Node.TEXT_NODE) return node.nodeValue || '';
+        if (node.nodeType !== Node.ELEMENT_NODE) return '';
+        const tag = node.tagName.toLowerCase();
+        if (tag === 'img') {
+          const src = node.getAttribute('src') || '';
+          const alt = (node.getAttribute('alt') || 'Image').replace(/\]/g, '');
+          return `![${alt}](${src})`;
+        }
+        if (tag === 'br') return '\n';
+        const inner = Array.from(node.childNodes).map(inlineToMd).join('');
+        if (tag === 'strong' || tag === 'b') return inner.trim() ? `**${inner}**` : '';
+        if (tag === 'em' || tag === 'i') return inner.trim() ? `*${inner}*` : '';
+        if (tag === 'code') return `\`${inner}\``;
+        if (tag === 'a') return `[${inner}](${node.getAttribute('href') || ''})`;
+        return inner;
+      }
+
+      const blocks = [];
+      for (const child of Array.from(rootEl.children)) {
+        if (child.classList && child.classList.contains('mermaid-card')) {
+          const raw = (child.dataset.mermaidRaw || '').trim();
+          if (raw) blocks.push('```mermaid\n' + raw + '\n```');
+          continue;
+        }
+        const tag = child.tagName.toLowerCase();
+        if (tag === 'h1') blocks.push(`# ${inlineToMd(child).trim()}`);
+        else if (tag === 'h2') blocks.push(`## ${inlineToMd(child).trim()}`);
+        else if (tag === 'h3') blocks.push(`### ${inlineToMd(child).trim()}`);
+        else if (tag === 'h4') blocks.push(`#### ${inlineToMd(child).trim()}`);
+        else if (tag === 'hr') blocks.push('---');
+        else if (tag === 'blockquote') {
+          const lines = inlineToMd(child).trim().split('\n').map(l => `> ${l.trim()}`);
+          blocks.push(lines.join('\n'));
+        } else if (tag === 'pre') {
+          const codeEl = child.querySelector('code');
+          const langCls = codeEl ? (Array.from(codeEl.classList).find(c => c.startsWith('language-')) || '') : '';
+          const lang = langCls.replace('language-', '');
+          blocks.push('```' + lang + '\n' + child.innerText.trimEnd() + '\n```');
+        } else if (tag === 'ul') {
+          const items = Array.from(child.querySelectorAll(':scope > li')).map(li => `- ${inlineToMd(li).trim()}`);
+          if (items.length) blocks.push(items.join('\n'));
+        } else if (tag === 'ol') {
+          const items = Array.from(child.querySelectorAll(':scope > li')).map((li, i) => `${i + 1}. ${inlineToMd(li).trim()}`);
+          if (items.length) blocks.push(items.join('\n'));
+        } else if (tag === 'table') {
+          const rows = Array.from(child.querySelectorAll('tr')).map(tr =>
+            Array.from(tr.querySelectorAll('th, td')).map(cell => inlineToMd(cell).replace(/\n+/g, ' ').trim())
+          );
+          if (rows.length) {
+            const cols = Math.max(...rows.map(r => r.length));
+            const fmt = (r) => '| ' + Array.from({ length: cols }, (_, idx) => r[idx] || '').join(' | ') + ' |';
+            const out = [fmt(rows[0]), '| ' + Array(cols).fill('---').join(' | ') + ' |', ...rows.slice(1).map(fmt)];
+            blocks.push(out.join('\n'));
+          }
+        } else if (tag === 'img') {
+          blocks.push(inlineToMd(child));
+        } else {
+          const txt = inlineToMd(child).trim();
+          if (txt) blocks.push(txt);
+        }
+      }
+      return blocks.join('\n\n').trim() + '\n';
+    };
+
+    window.execDocFormat = function(canvasId, cmd, val = null) {
+      const el = document.getElementById(canvasId);
+      if (el) el.focus();
+      document.execCommand(cmd, false, val);
+    };
+
+    window.insertDocFlowchart = async function(canvasId) {
+      const el = document.getElementById(canvasId);
+      if (!el) return;
+      const defaultChart = 'flowchart TD\n  S1["Step 1: Initialize"] --> S2["Step 2: Validate"]';
+      const code = window.prompt('Enter Mermaid Diagram Definition:', defaultChart);
+      if (!code || !code.trim()) return;
+      const sanitized = window.sanitizeMermaidClient(code);
+      const wrapper = document.createElement('div');
+      wrapper.className = 'mermaid-card';
+      wrapper.setAttribute('contenteditable', 'false');
+      wrapper.dataset.mermaidRaw = sanitized;
+      wrapper.innerHTML = `
+        <div class="d-flex justify-content-between align-items-center mb-2 gap-2">
+          <span class="badge glass-pill px-2 py-1" style="font-size:0.68rem;">Flowchart / Diagram</span>
+          <div class="d-flex align-items-center gap-1">
+            <button type="button" class="btn btn-sm btn-glass-ghost py-0 px-2 mermaid-edit-btn" style="font-size:0.7rem;" onclick="editMermaidCard(this)">Edit Chart</button>
+            <button type="button" class="btn btn-sm btn-glass-ghost py-0 px-2" style="font-size:0.7rem;" onclick="expandMermaidSvg(this)">Fullscreen</button>
+          </div>
+        </div>
+        <div class="mermaid-svg-slot text-center"></div>
+      `;
+      try {
+        const res = await window.mermaid.render('ltss_mmd_new_' + Date.now(), sanitized);
+        wrapper.querySelector('.mermaid-svg-slot').innerHTML = res.svg;
+      } catch (e) {
+        wrapper.querySelector('.mermaid-svg-slot').innerHTML = `<pre><code>${sanitized.replace(/</g, '&lt;')}</code></pre>`;
+      }
+      el.appendChild(wrapper);
+    };
+  </script>
+  {% block extra_scripts %}{% endblock %}
+</body>
+</html>

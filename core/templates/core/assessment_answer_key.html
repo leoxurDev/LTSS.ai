@@ -1,0 +1,127 @@
+{% extends "core/base.html" %}
+{% block title %}SME Answer Key — {{ assessment.title }} — LTSS.ai{% endblock %}
+
+{% block content %}
+<div class="d-grid gap-3 gap-md-4">
+  <section class="glass-panel">
+    <div class="d-flex flex-column flex-md-row align-items-start align-items-md-center justify-content-between gap-2">
+      <div>
+        <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
+          <a href="/workspaces/{{ workspace.id }}/?tab=assessments" class="badge glass-pill text-decoration-none px-2 py-1" style="font-size: 0.72rem;">
+            &larr; {{ workspace.name }}
+          </a>
+          <span class="badge glass-pill px-2.5 py-1 text-primary fw-bold" style="font-size: 0.72rem;">
+            Restricted to SME / Tech Lead / Admin
+          </span>
+          <span class="badge glass-pill px-2.5 py-1 text-success" style="font-size: 0.72rem;">
+            Pass Gate: {{ assessment.pass_percentage }}%
+          </span>
+        </div>
+        <h1 class="fw-bold mb-1" style="font-size: var(--font-title);">Official SME Answer Key: {{ assessment.title }}</h1>
+      </div>
+
+      <div class="d-flex flex-wrap gap-2">
+        <a href="/assessments/{{ assessment.id }}/" class="btn btn-sm btn-glass-ghost">Preview Learner Test</a>
+        <div class="dropdown">
+          <button class="btn btn-sm btn-glass-primary dropdown-toggle" type="button" data-bs-toggle="dropdown">
+            Download Answer Key
+          </button>
+          <ul class="dropdown-menu dropdown-menu-end">
+            <li><a class="dropdown-item" href="/assessments/{{ assessment.id }}/answer-key/export/docx/">Word (.docx)</a></li>
+            <li><a class="dropdown-item" href="/assessments/{{ assessment.id }}/answer-key/export/pdf/">PDF (.pdf)</a></li>
+            <li><a class="dropdown-item" href="/assessments/{{ assessment.id }}/answer-key/export/md/">Markdown (.md)</a></li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  {% for q in questions %}
+  <section class="glass-panel">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+      <span class="badge glass-pill px-2.5 py-1" style="color: var(--accent);">
+        Q{{ q.number }} &bull; {{ q.type|title }}
+      </span>
+      <span class="small text-muted-adaptive">{{ q.topic }} &bull; Source: {{ q.source_ref }}</span>
+    </div>
+
+    {% if q.scenario %}
+    <div class="p-3 rounded-3 mb-2 glass-pill border-0 small">
+      <strong>Case Study Scenario:</strong> {{ q.scenario }}
+    </div>
+    {% endif %}
+
+    <p class="fw-bold mb-3">{{ q.question }}</p>
+
+    {% if q.type == 'matching' %}
+    <div class="table-responsive mb-3">
+      <table class="table table-sm table-borderless align-middle mb-0" style="color: var(--text-primary);">
+        <thead>
+          <tr class="small text-muted-adaptive border-bottom border-secondary border-opacity-10">
+            <th>Item</th>
+            <th>Verified Match</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for pair in q.match_pairs %}
+          <tr class="border-bottom border-secondary border-opacity-10">
+            <td class="small">{{ pair.left }}</td>
+            <td class="small fw-bold text-success">{{ pair.right }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <div class="d-grid gap-1.5 mb-3">
+      {% for opt in q.option_rows %}
+      <div class="px-3 py-2 rounded-3 small d-flex align-items-center justify-content-between {% if opt.is_correct %}border border-success bg-success bg-opacity-10 fw-bold{% else %}glass-pill border-0 text-muted-adaptive{% endif %}">
+        <span>{{ opt.text }}</span>
+        {% if opt.is_correct %}<span class="badge bg-success">CORRECT</span>{% endif %}
+      </div>
+      {% endfor %}
+    </div>
+    {% endif %}
+
+    <div class="p-2.5 px-3 rounded-3 small glass-pill border-0">
+      <strong>SME Rationale:</strong> {{ q.explanation }}
+    </div>
+  </section>
+  {% endfor %}
+
+  <!-- Learner Attempts Audit -->
+  <section class="glass-panel">
+    <h5 class="fw-bold mb-3">Candidate Attempt Scores (Threshold: {{ assessment.pass_percentage }}%)</h5>
+    {% if attempts %}
+    <div class="table-responsive">
+      <table class="table table-borderless align-middle mb-0" style="color: var(--text-primary);">
+        <thead>
+          <tr class="small text-muted-adaptive border-bottom border-secondary border-opacity-10">
+            <th>Candidate</th>
+            <th>Score</th>
+            <th>Status</th>
+            <th>Submitted</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for att in attempts %}
+          <tr class="border-bottom border-secondary border-opacity-10 small">
+            <td class="fw-semibold">{{ att.user.username }}</td>
+            <td>{{ att.correct_count }}/{{ att.total_count }} ({{ att.score_percent }}%)</td>
+            <td>
+              <span class="badge {% if att.passed %}bg-success{% else %}bg-warning text-dark{% endif %}">
+                {% if att.passed %}PASSED{% else %}DID NOT PASS{% endif %}
+              </span>
+            </td>
+            <td class="text-muted-adaptive">{{ att.submitted_at }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <p class="text-muted-adaptive small mb-0">No users have submitted this assessment yet.</p>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}
