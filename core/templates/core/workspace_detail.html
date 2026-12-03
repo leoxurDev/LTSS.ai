@@ -78,23 +78,28 @@
       </div>
     </div>
 
-    <!-- Segmented Switcher -->
-    <div class="d-flex flex-wrap gap-2 mt-3 pt-3 border-top border-secondary border-opacity-10">
-      <button type="button" @click="tab='sessions'"
-              :class="tab==='sessions' ? 'btn-glass-primary' : 'btn-glass-ghost'"
-              class="btn btn-sm">
-        Sessions ({{ sessions.count }})
-      </button>
-      <button type="button" @click="tab='tud'; $nextTick(renderTudPreview)"
-              :class="tab==='tud' ? 'btn-glass-primary' : 'btn-glass-ghost'"
-              class="btn btn-sm">
-        Technical Understanding Doc (TUD){% if tud_doc %} v{{ tud_doc.version }}{% endif %}
-      </button>
-      <button type="button" @click="tab='assessments'"
-              :class="tab==='assessments' ? 'btn-glass-primary' : 'btn-glass-ghost'"
-              class="btn btn-sm">
-        Assessments ({{ assessment_rows|length }})
-      </button>
+    <!-- iOS / macOS Frosted Segmented Switcher -->
+    <div class="mt-3 pt-3 border-top border-secondary border-opacity-10">
+      <div class="ios-segmented-track">
+        <button type="button" @click="tab='sessions'"
+                :class="tab==='sessions' ? 'is-active' : ''"
+                class="ios-segmented-tab">
+          <i data-lucide="video" style="width: 14px; height: 14px;"></i>
+          <span>Sessions ({{ sessions.count }})</span>
+        </button>
+        <button type="button" @click="tab='tud'; $nextTick(renderTudPreview)"
+                :class="tab==='tud' ? 'is-active' : ''"
+                class="ios-segmented-tab">
+          <i data-lucide="book-open" style="width: 14px; height: 14px;"></i>
+          <span>Technical Understanding Doc (TUD){% if tud_doc %} v{{ tud_doc.version }}{% endif %}</span>
+        </button>
+        <button type="button" @click="tab='assessments'"
+                :class="tab==='assessments' ? 'is-active' : ''"
+                class="ios-segmented-tab">
+          <i data-lucide="check-circle-2" style="width: 14px; height: 14px;"></i>
+          <span>Assessments ({{ assessment_rows|length }})</span>
+        </button>
+      </div>
     </div>
 
     {% if request.GET.error %}

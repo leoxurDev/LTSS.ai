@@ -23,8 +23,11 @@
       </div>
 
       <div class="d-flex flex-wrap align-items-center gap-2 w-100 w-md-auto justify-content-md-end">
-        <input type="search" x-model="query" placeholder="Filter workspaces..."
-               class="form-control form-control-sm glass-input" style="max-width: 240px;">
+        <div class="position-relative flex-grow-1 flex-md-grow-0" style="min-width: 200px; max-width: 260px;">
+          <i data-lucide="search" class="text-muted-adaptive position-absolute top-50 translate-middle-y" style="left: 11px; width: 14px; height: 14px; pointer-events: none;"></i>
+          <input type="search" x-model="query" placeholder="Filter workspaces..."
+                 class="form-control form-control-sm glass-input" style="padding-left: 2.1rem;">
+        </div>
         {% if perms.can_create_workspace %}
         <button type="button" class="btn btn-glass-primary watch-full-btn d-inline-flex align-items-center gap-1.5"
                 data-bs-toggle="modal" data-bs-target="#newWorkspaceModal">
@@ -36,23 +39,43 @@
     </div>
   </section>
 
-  <!-- Adaptive Telemetry Strip -->
+  <!-- Apple-Style Frosted Telemetry Strip -->
   <section class="adaptive-grid-stats">
-    <div class="glass-panel py-2.5 px-3">
-      <div class="text-muted-adaptive" style="font-size: 0.72rem;">Workspaces</div>
-      <div class="fw-bold" style="font-size: 1.25rem;">{{ stats.workspaces }}</div>
+    <div class="glass-panel py-2.5 px-3 d-flex align-items-center gap-2.5">
+      <span class="apple-icon-tile" style="background: rgba(0, 122, 255, 0.14); color: var(--ios-blue);">
+        <i data-lucide="folder-kanban" style="width: 16px; height: 16px;"></i>
+      </span>
+      <div>
+        <div class="text-muted-adaptive" style="font-size: 0.72rem;">Workspaces</div>
+        <div class="fw-bold lh-sm" style="font-size: 1.2rem;">{{ stats.workspaces }}</div>
+      </div>
     </div>
-    <div class="glass-panel py-2.5 px-3">
-      <div class="text-muted-adaptive" style="font-size: 0.72rem;">Sessions</div>
-      <div class="fw-bold" style="font-size: 1.25rem;">{{ stats.sessions }}</div>
+    <div class="glass-panel py-2.5 px-3 d-flex align-items-center gap-2.5">
+      <span class="apple-icon-tile" style="background: rgba(88, 86, 214, 0.14); color: var(--ios-indigo);">
+        <i data-lucide="video" style="width: 16px; height: 16px;"></i>
+      </span>
+      <div>
+        <div class="text-muted-adaptive" style="font-size: 0.72rem;">Sessions</div>
+        <div class="fw-bold lh-sm" style="font-size: 1.2rem;">{{ stats.sessions }}</div>
+      </div>
     </div>
-    <div class="glass-panel py-2.5 px-3">
-      <div class="text-muted-adaptive" style="font-size: 0.72rem;">Docs (TUD/SOP)</div>
-      <div class="fw-bold" style="font-size: 1.25rem;">{{ stats.documents }}</div>
+    <div class="glass-panel py-2.5 px-3 d-flex align-items-center gap-2.5">
+      <span class="apple-icon-tile" style="background: rgba(245, 158, 11, 0.15); color: var(--ios-amber);">
+        <i data-lucide="book-open" style="width: 16px; height: 16px;"></i>
+      </span>
+      <div>
+        <div class="text-muted-adaptive" style="font-size: 0.72rem;">Docs (TUD/SOP)</div>
+        <div class="fw-bold lh-sm" style="font-size: 1.2rem;">{{ stats.documents }}</div>
+      </div>
     </div>
-    <div class="glass-panel py-2.5 px-3 hide-on-watch">
-      <div class="text-muted-adaptive" style="font-size: 0.72rem;">DB Space Saved</div>
-      <div class="fw-bold text-success" style="font-size: 1.25rem;">{{ stats.saved_pct }}%</div>
+    <div class="glass-panel py-2.5 px-3 d-flex align-items-center gap-2.5 hide-on-watch">
+      <span class="apple-icon-tile" style="background: rgba(40, 167, 69, 0.14); color: var(--ios-green);">
+        <i data-lucide="hard-drive" style="width: 16px; height: 16px;"></i>
+      </span>
+      <div>
+        <div class="text-muted-adaptive" style="font-size: 0.72rem;">DB Space Saved</div>
+        <div class="fw-bold text-success lh-sm" style="font-size: 1.2rem;">{{ stats.saved_pct }}%</div>
+      </div>
     </div>
   </section>
 

@@ -41,31 +41,36 @@
 
       <div class="d-flex flex-wrap align-items-center gap-2 w-100 w-xl-auto justify-content-xl-end">
         {% if perms.can_upload_video %}
-        <button type="button" class="btn btn-sm btn-glass-ghost watch-full-btn" data-bs-toggle="modal" data-bs-target="#uploadSessionMediaModal">
-          Upload / Replace Video
+        <button type="button" class="btn btn-sm btn-glass-ghost watch-full-btn d-inline-flex align-items-center gap-1.5" data-bs-toggle="modal" data-bs-target="#uploadSessionMediaModal">
+          <i data-lucide="upload" style="width: 14px; height: 14px;"></i>
+          <span>Upload / Replace Video</span>
         </button>
         {% endif %}
         {% if perms.can_process_ai %}
-        <button type="button" onclick="startSessionAi({{ session.id }})" id="extractBtn" class="btn btn-sm btn-glass-primary watch-full-btn">
-          Extract Transcript
+        <button type="button" onclick="startSessionAi({{ session.id }})" id="extractBtn" class="btn btn-sm btn-glass-primary watch-full-btn d-inline-flex align-items-center gap-1.5">
+          <i data-lucide="sparkles" style="width: 14px; height: 14px;"></i>
+          <span>Extract Transcript</span>
         </button>
         {% endif %}
         {% if perms.can_generate_sop %}
         <form method="post" action="/sessions/{{ session.id }}/generate-sop/" class="d-inline">
           {% csrf_token %}
-          <button type="submit" class="btn btn-sm btn-glass-ghost watch-full-btn">
-            Generate Technical SOP
+          <button type="submit" class="btn btn-sm btn-glass-ghost watch-full-btn d-inline-flex align-items-center gap-1.5">
+            <i data-lucide="file-plus-2" style="width: 14px; height: 14px;"></i>
+            <span>Generate Technical SOP</span>
           </button>
         </form>
         {% endif %}
         {% if perms.can_use_copilot and transcript_doc or perms.can_use_copilot and sop_doc %}
-        <button type="button" @click="copilotOpen = !copilotOpen" class="btn btn-sm btn-glass-ghost hide-on-watch">
-          AI Copilot
+        <button type="button" @click="copilotOpen = !copilotOpen" class="btn btn-sm btn-glass-ghost hide-on-watch d-inline-flex align-items-center gap-1.5">
+          <i data-lucide="bot" style="width: 14px; height: 14px;"></i>
+          <span>AI Copilot</span>
         </button>
         {% endif %}
         {% if primary_media %}
-        <button type="button" @click="cinemaSplit = !cinemaSplit" class="btn btn-sm btn-glass-ghost d-none d-lg-inline-flex">
-          <span x-text="cinemaSplit ? 'Exit Split View' : 'Theater Split'"></span>
+        <button type="button" @click="cinemaSplit = !cinemaSplit" class="btn btn-sm btn-glass-ghost d-none d-lg-inline-flex align-items-center gap-1.5">
+          <i data-lucide="columns-2" style="width: 14px; height: 14px;"></i>
+          <span x-text="cinemaSplit ? 'Exit Split View' : 'Split View'"></span>
         </button>
         {% endif %}
       </div>
@@ -87,24 +92,30 @@
       <div id="progDetails" class="text-muted-adaptive mt-1" style="font-size: 0.74rem;">Preparing compressed DB media...</div>
     </div>
 
-    <!-- Tab Bar -->
-    <div class="d-flex flex-wrap gap-2 mt-3 pt-3 border-top border-secondary border-opacity-10">
-      <button type="button" @click="tab='transcript'; $nextTick(renderSessionDocs)"
-              :class="tab==='transcript' ? 'btn-glass-primary' : 'btn-glass-ghost'" class="btn btn-sm">
-        Transcript
-      </button>
-      <button type="button" @click="tab='sop'; $nextTick(renderSessionDocs)"
-              :class="tab==='sop' ? 'btn-glass-primary' : 'btn-glass-ghost'" class="btn btn-sm">
-        Technical SOP{% if sop_doc %} v{{ sop_doc.version }}{% endif %}
-      </button>
-      <button type="button" @click="tab='frames'"
-              :class="tab==='frames' ? 'btn-glass-primary' : 'btn-glass-ghost'" class="btn btn-sm">
-        DB Frames ({{ frames.count }})
-      </button>
-      <button type="button" @click="tab='revisions'"
-              :class="tab==='revisions' ? 'btn-glass-primary' : 'btn-glass-ghost'" class="btn btn-sm">
-        Revisions ({{ revisions.count }})
-      </button>
+    <!-- iOS / macOS Frosted Segmented Control -->
+    <div class="mt-3 pt-3 border-top border-secondary border-opacity-10">
+      <div class="ios-segmented-track">
+        <button type="button" @click="tab='transcript'; $nextTick(renderSessionDocs)"
+                :class="tab==='transcript' ? 'is-active' : ''" class="ios-segmented-tab">
+          <i data-lucide="file-text" style="width: 14px; height: 14px;"></i>
+          <span>Transcript</span>
+        </button>
+        <button type="button" @click="tab='sop'; $nextTick(renderSessionDocs)"
+                :class="tab==='sop' ? 'is-active' : ''" class="ios-segmented-tab">
+          <i data-lucide="clipboard-list" style="width: 14px; height: 14px;"></i>
+          <span>Technical SOP{% if sop_doc %} v{{ sop_doc.version }}{% endif %}</span>
+        </button>
+        <button type="button" @click="tab='frames'"
+                :class="tab==='frames' ? 'is-active' : ''" class="ios-segmented-tab">
+          <i data-lucide="images" style="width: 14px; height: 14px;"></i>
+          <span>DB Frames ({{ frames.count }})</span>
+        </button>
+        <button type="button" @click="tab='revisions'"
+                :class="tab==='revisions' ? 'is-active' : ''" class="ios-segmented-tab">
+          <i data-lucide="history" style="width: 14px; height: 14px;"></i>
+          <span>Revisions ({{ revisions.count }})</span>
+        </button>
+      </div>
     </div>
   </section>
 

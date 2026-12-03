@@ -1,31 +1,136 @@
 import re
 
+_HTML_TAG_SAFE_BREAK = re.compile(r'<(/?br\s*/?)>', re.IGNORECASE)
+
+
 def clean_label(text: str) -> str:
     """
     Safely formats and quotes a Mermaid label:
     - Strips surrounding quotes if present
-    - Escapes any unescaped double quotes to single quotes
-    - Wraps in double quotes
+    - Converts any inner double quotes to single quotes so Mermaid never breaks mid-label
+    - Escapes HTML tags (except <br>/<br/>) so <style>/<p>/<script> inside labels never inject DOM tags
+    - Wraps cleanly in double quotes
     """
     if not text:
         return '""'
     t = text.strip()
-    if (t.startswith('"') and t.endswith('"')) or (t.startswith("'") and t.endswith("'")):
+    if len(t) >= 2 and ((t.startswith('"') and t.endswith('"')) or (t.startswith("'") and t.endswith("'"))):
         t = t[1:-1].strip()
     clean = t.replace('"', "'")
+    # Preserve literal <br> linebreaks, escape any other <tag> like <style>, <p>, <link>
+    clean = _HTML_TAG_SAFE_BREAK.sub('@@BR@@', clean)
+    clean = clean.replace('<', '&lt;').replace('>', '&gt;')
+    clean = clean.replace('@@BR@@', '<br/>')
     return f'"{clean}"'
+
+
+_NODE_DELIMS = [
+    ("(((", ")))"),
+    ("([", "])"),
+    ("[(", ")]"),
+    ("[[", "]]"),
+    ("((", "))"),
+    ("{{", "}}"),
+    ("[", "]"),
+    ("(", ")"),
+    ("{", "}"),
+]
+
+
+def _find_matching_close(line: str, inner_start: int, open_d: str, close_d: str) -> int:
+    """Locate the closing node delimiter respecting nested brackets and quoted text."""
+    single_open = open_d[-1]
+    single_close = close_d[0]
+    depth = 1
+    in_quotes = False
+    i = inner_start
+    n = len(line)
+    while i < n:
+        ch = line[i]
+        if ch == '"' and (i == 0 or line[i - 1] != '\\'):
+            # Only treat '"' as closing the label quote if close_d immediately follows (with optional whitespace)
+            if in_quotes:
+                rest = line[i + 1:].lstrip()
+                if rest.startswith(close_d):
+                    in_quotes = False
+            elif line[inner_start:i].strip() == "":
+                in_quotes = True
+        if not in_quotes:
+            if close_d and line.startswith(close_d, i) and depth == 1:
+                return i
+            if single_open != single_close:
+                if ch == single_open:
+                    depth += 1
+                elif ch == single_close:
+                    depth -= 1
+                    if depth == 0 and line.startswith(close_d, i):
+                        return i
+        i += 1
+    # Fallback search for close_d directly
+    return line.find(close_d, inner_start)
+
+
+def _sanitize_flowchart_line(line: str) -> str:
+    """Token-aware scanner for Mermaid graph/flowchart lines preventing nested paren/quote corruption."""
+    trimmed = line.strip()
+    if any(
+        trimmed.startswith(kw)
+        for kw in ("style ", "classDef ", "class ", "linkStyle ", "click ", "direction ", "subgraph ", "end")
+    ):
+        return line.rstrip(";")
+
+    out: list = []
+    i = 0
+    n = len(line)
+    while i < n:
+        # Match whitespace + single arrow ` -> ` outside nodes
+        if line[i] == " ":
+            m_arr = re.match(r'^(\s+)->(\s+)', line[i:])
+            if m_arr:
+                out.append(f"{m_arr.group(1)}-->{m_arr.group(2)}")
+                i += len(m_arr.group(0))
+                continue
+
+        # Edge labels: -->|Label| / -.->|Label| / ==>|Label| / ---|Label|
+        m_edge = re.match(r'^(--+>|==+>|-\.+->|---+)\|([^|\n]+)\|', line[i:])
+        if m_edge:
+            out.append(f"{m_edge.group(1)}|{clean_label(m_edge.group(2))}|")
+            i += len(m_edge.group(0))
+            continue
+
+        # Node identifier + shape opener (only if preceded by start, whitespace, or edge symbol)
+        if i == 0 or line[i - 1] in " \t|>;(":
+            m_node = re.match(r'^([A-Za-z0-9_][A-Za-z0-9_ .-]*?)(\(\(\(|\(\[|\[\(|\[\[|\(\(|\{\{|\[|\(|\{)', line[i:])
+            if m_node:
+                raw_id = m_node.group(1).strip()
+                open_d = m_node.group(2)
+                # Ensure keywords like 'subgraph' aren't parsed as node IDs
+                if raw_id and raw_id.lower() not in ("subgraph", "style", "classdef"):
+                    close_d = next(cd for od, cd in _NODE_DELIMS if od == open_d)
+                    inner_start = i + len(m_node.group(0))
+                    close_idx = _find_matching_close(line, inner_start, open_d, close_d)
+                    if close_idx != -1:
+                        clean_id = re.sub(r'[\s\-.]+', '_', raw_id).strip('_') or raw_id
+                        inner_raw = line[inner_start:close_idx]
+                        out.append(f"{clean_id}{open_d}{clean_label(inner_raw)}{close_d}")
+                        i = close_idx + len(close_d)
+                        continue
+
+        out.append(line[i])
+        i += 1
+
+    return "".join(out).rstrip(";")
+
 
 def sanitize_mermaid_code(code: str) -> str:
     """
     Cleans and repairs common syntax errors in LLM-generated Mermaid diagrams:
     - Handles YAML frontmatter (--- title: ... ---) without inserting headers inside it
-    - Auto-quotes unquoted node labels with special characters (slashes, parentheses, colons, dots)
-    - Prevents regex clobbering where parentheses inside brackets get corrupted
+    - Bracket-aware scanner auto-quotes node labels without clobbering nested parentheses or quotes
+    - Escapes non-<br> HTML tags inside labels so <style>/<p>/<script> never break Mermaid SVG rendering
     - Auto-quotes edge labels (|...|)
     - Fixes spaces in node identifiers (e.g. Amazon EKS[...] -> Amazon_EKS[...])
     - Converts illegal single arrows (A -> B) to valid flowchart arrows (A --> B)
-    - Standardizes headers (graph TD, sequenceDiagram)
-    - Replaces invalid characters that crash Mermaid parser
     """
     if not code:
         return ""
@@ -34,12 +139,10 @@ def sanitize_mermaid_code(code: str) -> str:
     if not lines:
         return ""
 
-    # Strip out any backtick markdown wrapper if accidentally passed in
     filtered_lines = [l for l in lines if not l.strip().startswith("```")]
     if not filtered_lines:
         return ""
 
-    # Separate YAML frontmatter if present (--- ... ---)
     frontmatter_lines = []
     content_lines = []
     in_fm = False
@@ -57,11 +160,10 @@ def sanitize_mermaid_code(code: str) -> str:
             continue
         content_lines.append(l)
 
-    if in_fm:  # If unterminated frontmatter, restore lines
+    if in_fm:
         content_lines = frontmatter_lines + content_lines
         frontmatter_lines = []
 
-    # Determine diagram type from the first non-empty content line
     first_code_line = ""
     for l in content_lines:
         s = l.strip()
@@ -75,8 +177,7 @@ def sanitize_mermaid_code(code: str) -> str:
     ]
     is_sequence = "sequenceDiagram" in first_code_line
     is_graph = any(first_code_line.startswith(prefix) for prefix in ["graph", "flowchart"])
-    
-    # If no recognized header, default to 'flowchart TD'
+
     if not any(first_code_line.startswith(h) for h in known_headers):
         content_lines.insert(0, "flowchart TD")
         is_graph = True
@@ -93,7 +194,6 @@ def sanitize_mermaid_code(code: str) -> str:
 
         if any(raw_trimmed.startswith(h) for h in known_headers):
             if seen_header:
-                # Discard duplicate headers inside the same block
                 continue
             seen_header = True
             if raw_trimmed.startswith("graph") or raw_trimmed.startswith("flowchart"):
@@ -105,7 +205,6 @@ def sanitize_mermaid_code(code: str) -> str:
             continue
 
         if is_graph:
-            # Normalize subgraph headers with spaces: `subgraph My Title` -> `subgraph SG_1["My Title"]`
             m_sg = re.match(r'^(\s*)subgraph\s+(.+)$', line)
             if m_sg:
                 indent = m_sg.group(1)
@@ -114,59 +213,23 @@ def sanitize_mermaid_code(code: str) -> str:
                     subgraph_counter += 1
                     sanitized.append(f'{indent}subgraph SG_{subgraph_counter}[{clean_label(sg_title)}]')
                 else:
-                    sanitized.append(line)
+                    # Also ensure already-bracketed subgraph title has clean quotes
+                    m_sg_br = re.match(r'^([A-Za-z0-9_]+)\s*\[(.*)\]\s*$', sg_title)
+                    if m_sg_br:
+                        sanitized.append(f'{indent}subgraph {m_sg_br.group(1)}[{clean_label(m_sg_br.group(2))}]')
+                    else:
+                        sanitized.append(line)
                 continue
 
             if raw_trimmed == "end":
                 sanitized.append(line)
                 continue
 
-            processed_line = line
-
-            # Fix node IDs with spaces before brackets: "Amazon EKS[Label]" -> "Amazon_EKS[Label]"
-            def fix_spaced_id(m):
-                indent = m.group(1)
-                node_id = m.group(2).strip().replace(" ", "_").replace("-", "_").replace(".", "_")
-                bracket_type = m.group(3)
-                rest = m.group(4)
-                return f"{indent}{node_id}{bracket_type}{rest}"
-
-            processed_line = re.sub(r'^(\s*)([A-Za-z0-9_ -]+)(\[|\(|\{\{)(.+)$', fix_spaced_id, processed_line)
-
-            # Fix illegal single arrow in graph/flowchart: A -> B => A --> B
-            processed_line = re.sub(r'(\s+)->(\s+)', r'\1-->\2', processed_line)
-
-            # Node shapes: Match and quote properly from most specific (multi-char) to single char
-            # 1. Double circle: NodeId(((Text)))
-            processed_line = re.sub(r'([A-Za-z0-9_]+)\(\(\((.*?)\)\)\)', lambda m: f"{m.group(1)}((({clean_label(m.group(2))})))", processed_line)
-            # 2. Circle: NodeId((Text))
-            processed_line = re.sub(r'([A-Za-z0-9_]+)\(\((.*?)\)\)', lambda m: f"{m.group(1)}(({clean_label(m.group(2))}))", processed_line)
-            # 3. Stadium: NodeId([Text])
-            processed_line = re.sub(r'([A-Za-z0-9_]+)\(\[(.*?)\)\]', lambda m: f"{m.group(1)}([{clean_label(m.group(2))}])", processed_line)
-            # 4. Cylinder: NodeId[(Text)]
-            processed_line = re.sub(r'([A-Za-z0-9_]+)\[\((.*?)\)\]', lambda m: f"{m.group(1)}[({clean_label(m.group(2))})]", processed_line)
-            # 5. Subroutine: NodeId[[Text]]
-            processed_line = re.sub(r'([A-Za-z0-9_]+)\[\[(.*?)\]\]', lambda m: f"{m.group(1)}[[{clean_label(m.group(2))}]]", processed_line)
-            # 6. Hexagon: NodeId{{Text}}
-            processed_line = re.sub(r'([A-Za-z0-9_]+)\{\{(.*?)\}\}', lambda m: f"{m.group(1)}{{{{ {clean_label(m.group(2))} }}}}", processed_line)
-            # 7. Square/Rectangle: NodeId[Text] (not [( or [[ )
-            processed_line = re.sub(r'([A-Za-z0-9_]+)\[(?!\(|\[)([^\]\n]+)\]', lambda m: f"{m.group(1)}[{clean_label(m.group(2))}]", processed_line)
-            # 8. Round: NodeId(Text) - only match if not inside brackets or preceded by ( or [
-            processed_line = re.sub(r'(?<![\(\[])([A-Za-z0-9_]+)\((?!\(|\[)([^\(\)\[\]\n]+)\)', lambda m: f"{m.group(1)}({clean_label(m.group(2))})", processed_line)
-
-            # 9. Edge labels: -->|Label| or ---|Label| or -.->|Label| or ==>|Label|
-            processed_line = re.sub(r'(--+>|==+>|-\.+->|---+)\|([^|\n]+)\|', lambda m: f"{m.group(1)}|{clean_label(m.group(2))}|", processed_line)
-
-            # Remove trailing semicolons which often cause syntax errors in Mermaid
-            processed_line = processed_line.rstrip(';')
-
-            sanitized.append(processed_line)
+            sanitized.append(_sanitize_flowchart_line(line))
         elif is_sequence:
             processed_line = line
-            # Normalize invalid 3+ dash arrows (--->, --->>) to valid Mermaid sequence arrows
             processed_line = re.sub(r'-{3,}>>', '-->>', processed_line)
             processed_line = re.sub(r'-{3,}>', '-->', processed_line)
-            # Ensure participant names don't have spaces unless aliased
             m_part = re.match(r'^(\s*participant\s+)([A-Za-z0-9_]+)(\s+as\s+.+)?$', processed_line)
             if not m_part and processed_line.strip().startswith("participant "):
                 parts = processed_line.strip().split(" ", 2)
