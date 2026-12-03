@@ -62,6 +62,8 @@ from core.models import (
     TranscriptSegment,
     UserProfile,
     Workspace,
+    WorkspaceChatMessage,
+    WorkspaceChatThread,
 )
 from core.permissions import ROLE_LABELS, get_user_permissions, require_permission
 from core.services.media_compression import (
@@ -248,6 +250,16 @@ def workspace_detail(request, workspace_id: int):
         for a in assessments
     ]
 
+    chat_threads = [
+        {
+            "id": th.id,
+            "title": th.title,
+            "message_count": th.messages.count(),
+            "updated_at": th.updated_at.strftime("%b %d, %H:%M"),
+        }
+        for th in workspace.chat_threads.filter(user=request.user).prefetch_related("messages").order_by("-updated_at", "-id")[:30]
+    ]
+
     return render(
         request,
         "core/workspace_detail.html",
@@ -259,6 +271,7 @@ def workspace_detail(request, workspace_id: int):
             "revisions": revisions,
             "latest_approval": latest_approval,
             "assessment_rows": assessment_rows,
+            "chat_threads": chat_threads,
             "ws_storage": {
                 "orig_mb": round(orig_b / (1024 * 1024), 2),
                 "comp_mb": round(comp_b / (1024 * 1024), 2),
@@ -991,18 +1004,25 @@ def workspace_copilot_api(request, workspace_id: int):
         return JsonResponse({"success": False, "error": "Invalid JSON body"}, status=400)
 
     question = (body.get("question") or "").strip()
+    thread_id = body.get("thread_id")
     chat_history = body.get("history") or []
     if not question:
         return JsonResponse({"success": False, "error": "Question cannot be empty"}, status=400)
 
+    thread = None
+    if thread_id:
+        thread = WorkspaceChatThread.objects.filter(
+            id=int(thread_id), workspace=workspace, user=request.user
+        ).first()
+        if thread and not chat_history:
+            chat_history = [
+                {"role": m.role, "content": m.content}
+                for m in thread.messages.order_by("id")
+            ]
+
     sessions_ctx = []
     for s in workspace.sessions.prefetch_related("transcript_segments", "documents").order_by("id"):
-        segs = list(s.transcript_segments.all())
-        if segs:
-            t_txt = "\n".join(f"[{seg.timestamp_formatted}] {seg.speaker}: {seg.text}" for seg in segs)
-        else:
-            td = s.documents.filter(doc_type="TRANSCRIPT").first()
-            t_txt = td.content if td else ""
+        t_txt = _get_best_session_transcript_text(s)
         sop_d = s.documents.filter(doc_type="SOP").first()
         sessions_ctx.append(
             {
@@ -1023,15 +1043,92 @@ def workspace_copilot_api(request, workspace_id: int):
             tud_content=tud_doc.content if tud_doc else "",
             chat_history=chat_history,
         )
+        ans_md = res["answer_markdown"]
+        model_used = res.get("model_used", "")
+
+        if thread is None:
+            clean_title = " ".join(question.split())[:76] or "Workspace Chat"
+            thread = WorkspaceChatThread.objects.create(
+                workspace=workspace,
+                user=request.user,
+                title=clean_title,
+            )
+        WorkspaceChatMessage.objects.create(thread=thread, role="user", content=question)
+        WorkspaceChatMessage.objects.create(
+            thread=thread, role="assistant", content=ans_md, model_used=model_used
+        )
+        thread.save(update_fields=["updated_at"])
+
         return JsonResponse(
             {
                 "success": True,
-                "answer_markdown": res["answer_markdown"],
-                "model_used": res.get("model_used", ""),
+                "answer_markdown": ans_md,
+                "model_used": model_used,
+                "thread": {
+                    "id": thread.id,
+                    "title": thread.title,
+                    "message_count": thread.messages.count(),
+                    "updated_at": thread.updated_at.strftime("%b %d, %H:%M"),
+                },
             }
         )
     except Exception as exc:
         return JsonResponse({"success": False, "error": str(exc)}, status=500)
+
+
+@login_required
+def workspace_chat_threads_api(request, workspace_id: int):
+    workspace = get_object_or_404(Workspace, id=workspace_id)
+    threads = [
+        {
+            "id": th.id,
+            "title": th.title,
+            "message_count": th.messages.count(),
+            "updated_at": th.updated_at.strftime("%b %d, %H:%M"),
+        }
+        for th in workspace.chat_threads.filter(user=request.user).prefetch_related("messages").order_by("-updated_at", "-id")[:30]
+    ]
+    return JsonResponse({"success": True, "threads": threads})
+
+
+@login_required
+def workspace_chat_thread_detail_api(request, workspace_id: int, thread_id: int):
+    workspace = get_object_or_404(Workspace, id=workspace_id)
+    thread = get_object_or_404(
+        WorkspaceChatThread, id=thread_id, workspace=workspace, user=request.user
+    )
+    msgs = [
+        {
+            "id": m.id,
+            "role": m.role,
+            "content": m.content,
+            "model_used": m.model_used,
+            "created_at": m.created_at.strftime("%b %d, %H:%M"),
+        }
+        for m in thread.messages.order_by("id")
+    ]
+    return JsonResponse(
+        {
+            "success": True,
+            "thread": {
+                "id": thread.id,
+                "title": thread.title,
+                "updated_at": thread.updated_at.strftime("%b %d, %H:%M"),
+            },
+            "messages": msgs,
+        }
+    )
+
+
+@require_POST
+@login_required
+def workspace_chat_thread_delete_api(request, workspace_id: int, thread_id: int):
+    workspace = get_object_or_404(Workspace, id=workspace_id)
+    thread = get_object_or_404(
+        WorkspaceChatThread, id=thread_id, workspace=workspace, user=request.user
+    )
+    thread.delete()
+    return JsonResponse({"success": True})
 
 
 @require_POST

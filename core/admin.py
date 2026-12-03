@@ -14,6 +14,8 @@ from core.models import (
     TranscriptSegment,
     UserProfile,
     Workspace,
+    WorkspaceChatMessage,
+    WorkspaceChatThread,
 )
 
 User = get_user_model()
@@ -165,3 +167,17 @@ class SystemSettingAdmin(admin.ModelAdmin):
         if obj.is_secret and obj.value:
             return obj.value[:4] + "••••••••"
         return obj.value or ""
+
+
+@admin.register(WorkspaceChatThread)
+class WorkspaceChatThreadAdmin(admin.ModelAdmin):
+    list_display = ("id", "title", "workspace", "user", "updated_at")
+    list_filter = ("workspace", "user")
+    search_fields = ("title", "workspace__name", "user__username")
+
+
+@admin.register(WorkspaceChatMessage)
+class WorkspaceChatMessageAdmin(admin.ModelAdmin):
+    list_display = ("id", "thread", "role", "model_used", "created_at")
+    list_filter = ("role",)
+    search_fields = ("content", "thread__title")

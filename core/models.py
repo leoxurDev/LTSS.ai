@@ -355,3 +355,48 @@ class AssessmentAttempt(models.Model):
 
     def __str__(self):
         return f"{self.user.username} -> {self.assessment.title}: {self.score_percent}% ({'PASS' if self.passed else 'FAIL'})"
+
+
+class WorkspaceChatThread(models.Model):
+    """Persistent Ask Workspace AI conversation thread per user and workspace."""
+
+    workspace = models.ForeignKey(
+        Workspace, on_delete=models.CASCADE, related_name="chat_threads"
+    )
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="workspace_chat_threads",
+    )
+    title = models.CharField(max_length=200, default="New Workspace Chat")
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-updated_at", "-id"]
+
+    def __str__(self):
+        return f"{self.workspace.name} | {self.user.username}: {self.title}"
+
+
+class WorkspaceChatMessage(models.Model):
+    """Single message within a persistent Ask Workspace AI chat thread."""
+
+    ROLE_CHOICES = [
+        ("user", "User"),
+        ("assistant", "Assistant"),
+    ]
+
+    thread = models.ForeignKey(
+        WorkspaceChatThread, on_delete=models.CASCADE, related_name="messages"
+    )
+    role = models.CharField(max_length=20, choices=ROLE_CHOICES)
+    content = models.TextField()
+    model_used = models.CharField(max_length=120, blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["id"]
+
+    def __str__(self):
+        return f"[{self.role}] {self.content[:60]}"

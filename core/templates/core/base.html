@@ -77,7 +77,7 @@
             <span class="badge rounded-pill" style="background: var(--accent-soft); color: var(--accent); font-size: 0.68rem;">
               {{ perms.role_label }}
             </span>
-            <a href="/logout/" class="text-danger text-decoration-none d-inline-flex align-items-center ms-1" title="Sign Out">
+            <a href="/logout/" onclick="sessionStorage.removeItem('ltss_tech_use_ack')" class="text-danger text-decoration-none d-inline-flex align-items-center ms-1" title="Sign Out">
               <i data-lucide="log-out" style="width: 14px; height: 14px;"></i>
             </a>
           </div>
@@ -118,6 +118,41 @@
       </div>
     </div>
   </div>
+
+  <!-- Technical-Purpose Only Mandatory Acknowledgement Gate -->
+  {% if request.user.is_authenticated %}
+  <div class="modal fade" id="techPurposeAckModal" data-bs-backdrop="static" data-bs-keyboard="false" tabindex="-1" aria-labelledby="techAckTitle" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+      <div class="modal-content glass-modal p-1">
+        <div class="modal-header border-bottom border-secondary border-opacity-10 pb-2.5">
+          <div class="d-flex align-items-center gap-2.5">
+            <span class="apple-icon-tile" style="width: 36px; height: 36px; border-radius: 10px; background: rgba(0, 122, 255, 0.14); color: var(--ios-blue);">
+              <i data-lucide="shield-alert" style="width: 18px; height: 18px;"></i>
+            </span>
+            <div>
+              <h5 class="modal-title fw-bold mb-0" id="techAckTitle" style="font-size: 1.02rem;">Technical Purpose &amp; Usage Advisory</h5>
+              <div class="text-muted-adaptive" style="font-size: 0.74rem;">Required acknowledgement before using LTSS.ai</div>
+            </div>
+          </div>
+        </div>
+        <div class="modal-body d-grid gap-2.5 py-3">
+          <div class="p-3 rounded-4 border border-secondary border-opacity-10 small d-grid gap-2" style="background: var(--glass-bg-subtle);">
+            <div><strong>1. Technical Engineering Only:</strong> This platform is strictly intended for software architecture, code walkthroughs, operational SOPs, Technical Understanding Docs (TUDs), and skill assessments. Do not upload non-technical videos, personal media, or confidential secrets/PII.</div>
+            <div><strong>2. Grounded Input &amp; Topic Selection:</strong> Upload clear technical recordings and select only relevant engineering topics before synthesizing SOPs or TUDs.</div>
+            <div><strong>3. Review AI Artifacts:</strong> Always verify AI-generated documentation and SME assessment keys prior to production sign-off.</div>
+          </div>
+        </div>
+        <div class="modal-footer border-top border-secondary border-opacity-10 d-flex justify-content-between align-items-center pt-2.5">
+          <a href="/logout/" onclick="sessionStorage.removeItem('ltss_tech_use_ack')" class="btn btn-sm btn-glass-ghost text-muted-adaptive">Sign Out</a>
+          <button type="button" id="ackProceedBtn" onclick="acknowledgeTechnicalUsage()" class="btn btn-sm btn-glass-primary d-inline-flex align-items-center gap-1.5 px-3">
+            <i data-lucide="check-circle-2" style="width: 15px; height: 15px;"></i>
+            <span>I Acknowledge &amp; Proceed</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+  {% endif %}
 
   <script src="{% static 'vendor/bootstrap.bundle.min.js' %}"></script>
 
@@ -286,6 +321,61 @@
       }
     }
 
+    window.ltssCopyText = async function(text, btnEl) {
+      const value = String(text || '');
+      let copied = false;
+      try {
+        if (navigator.clipboard && window.isSecureContext) {
+          await navigator.clipboard.writeText(value);
+          copied = true;
+        }
+      } catch (e) {}
+      if (!copied) {
+        try {
+          const ta = document.createElement('textarea');
+          ta.value = value;
+          ta.style.cssText = 'position:fixed;top:-9999px;left:-9999px;opacity:0;';
+          document.body.appendChild(ta);
+          ta.select();
+          copied = document.execCommand('copy');
+          ta.remove();
+        } catch (e2) {}
+      }
+      if (btnEl && copied) {
+        const orig = btnEl.dataset.origLabel || btnEl.innerHTML;
+        btnEl.dataset.origLabel = orig;
+        btnEl.textContent = 'Copied ✓';
+        setTimeout(() => { btnEl.innerHTML = orig; }, 1600);
+      }
+      return copied;
+    };
+
+    window.copyMermaidCard = function(btn) {
+      const card = btn.closest('.mermaid-card');
+      if (card) window.ltssCopyText(card.dataset.mermaidRaw || '', btn);
+    };
+
+    window.copyCodeBlock = function(btn) {
+      const wrap = btn.closest('.ltss-code-wrap');
+      const code = wrap?.querySelector('code');
+      window.ltssCopyText(code ? code.innerText : (wrap?.innerText || ''), btn);
+    };
+
+    window.acknowledgeTechnicalUsage = function() {
+      sessionStorage.setItem('ltss_tech_use_ack', '1');
+      const modalEl = document.getElementById('techPurposeAckModal');
+      if (modalEl && window.bootstrap && window.bootstrap.Modal) {
+        window.bootstrap.Modal.getInstance(modalEl)?.hide();
+      }
+    };
+
+    document.addEventListener('DOMContentLoaded', () => {
+      const modalEl = document.getElementById('techPurposeAckModal');
+      if (modalEl && sessionStorage.getItem('ltss_tech_use_ack') !== '1' && window.bootstrap && window.bootstrap.Modal) {
+        new window.bootstrap.Modal(modalEl).show();
+      }
+    });
+
     window.renderMarkdownAndMermaid = async function(rawText, targetEl) {
       if (!targetEl) return;
       if (!rawText || !rawText.trim()) {
@@ -297,6 +387,26 @@
       } else {
         targetEl.textContent = rawText;
       }
+
+      // Enhance non-Mermaid code blocks with frosted language header + Copy Code button
+      targetEl.querySelectorAll('pre').forEach((pre) => {
+        const codeEl = pre.querySelector('code');
+        if (codeEl && (codeEl.classList.contains('language-mermaid') || codeEl.classList.contains('mermaid'))) {
+          return;
+        }
+        if (pre.parentElement && pre.parentElement.classList.contains('ltss-code-wrap')) return;
+        const langCls = codeEl ? (Array.from(codeEl.classList).find(c => c.startsWith('language-')) || '') : '';
+        const langLabel = (langCls.replace('language-', '') || 'code').toUpperCase();
+        const wrap = document.createElement('div');
+        wrap.className = 'ltss-code-wrap';
+        const bar = document.createElement('div');
+        bar.className = 'ltss-code-header';
+        bar.setAttribute('contenteditable', 'false');
+        bar.innerHTML = `<span>${langLabel.replace(/</g, '&lt;')}</span><button type="button" class="ltss-copy-btn" onclick="copyCodeBlock(this)">Copy Code</button>`;
+        pre.replaceWith(wrap);
+        wrap.appendChild(bar);
+        wrap.appendChild(pre);
+      });
 
       if (!window.mermaid) return;
       const isDark = (document.documentElement.getAttribute('data-theme') === 'dark');
@@ -322,6 +432,9 @@
           <div class="d-flex justify-content-between align-items-center mb-2 gap-2">
             <span class="badge glass-pill px-2 py-1" style="font-size:0.68rem;">Flowchart / Diagram</span>
             <div class="d-flex align-items-center gap-1">
+              <button type="button" class="btn btn-sm btn-glass-ghost py-0 px-2" style="font-size:0.7rem;" onclick="copyMermaidCard(this)">
+                Copy Diagram
+              </button>
               <button type="button" class="btn btn-sm btn-glass-ghost py-0 px-2 mermaid-edit-btn" style="font-size:0.7rem;" onclick="editMermaidCard(this)">
                 Edit Chart
               </button>
@@ -396,6 +509,16 @@
           if (raw) blocks.push('```mermaid\n' + raw + '\n```');
           continue;
         }
+        if (child.classList && child.classList.contains('ltss-code-wrap')) {
+          const pre = child.querySelector('pre');
+          if (pre) {
+            const codeEl = pre.querySelector('code');
+            const langCls = codeEl ? (Array.from(codeEl.classList).find(c => c.startsWith('language-')) || '') : '';
+            const lang = langCls.replace('language-', '');
+            blocks.push('```' + lang + '\n' + (codeEl ? codeEl.innerText : pre.innerText).trimEnd() + '\n```');
+          }
+          continue;
+        }
         const tag = child.tagName.toLowerCase();
         if (tag === 'h1') blocks.push(`# ${inlineToMd(child).trim()}`);
         else if (tag === 'h2') blocks.push(`## ${inlineToMd(child).trim()}`);
@@ -457,6 +580,7 @@
         <div class="d-flex justify-content-between align-items-center mb-2 gap-2">
           <span class="badge glass-pill px-2 py-1" style="font-size:0.68rem;">Flowchart / Diagram</span>
           <div class="d-flex align-items-center gap-1">
+            <button type="button" class="btn btn-sm btn-glass-ghost py-0 px-2" style="font-size:0.7rem;" onclick="copyMermaidCard(this)">Copy Diagram</button>
             <button type="button" class="btn btn-sm btn-glass-ghost py-0 px-2 mermaid-edit-btn" style="font-size:0.7rem;" onclick="editMermaidCard(this)">Edit Chart</button>
             <button type="button" class="btn btn-sm btn-glass-ghost py-0 px-2" style="font-size:0.7rem;" onclick="expandMermaidSvg(this)">Fullscreen</button>
           </div>

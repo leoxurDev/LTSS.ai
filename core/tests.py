@@ -186,11 +186,17 @@ class LTSSDjangoPlatformTests(TestCase):
         sop_doc.refresh_from_db()
         self.assertIn("Enriched Technical SOP", sop_doc.content)
 
-        # Workspace-level AI Copilot Q&A endpoint
+        # Verify mandatory Technical-Purpose Acknowledgement gate present on authenticated view
+        r_dash_ack = lead_client.get("/")
+        self.assertEqual(r_dash_ack.status_code, 200)
+        self.assertContains(r_dash_ack, "techPurposeAckModal")
+        self.assertContains(r_dash_ack, "I Acknowledge")
+
+        # Workspace-level AI Copilot Q&A persistence (New Chat + Reopen Old Chat + Delete)
         with patch(
             "core.views.workspace_copilot_qa",
             return_value={
-                "answer_markdown": "Verified from **Cloud Billing Core** TUD & SOP.",
+                "answer_markdown": "```bash\necho verified\n```\n\n```mermaid\nflowchart TD\n  A[\"Start\"] --> B[\"Done\"]\n```\nVerified from **Cloud Billing Core** TUD & SOP.",
                 "model_used": "gemini-3.5-flash",
             },
         ):
@@ -200,7 +206,29 @@ class LTSSDjangoPlatformTests(TestCase):
                 content_type="application/json",
             )
             self.assertEqual(r_ws_qa.status_code, 200)
-            self.assertTrue(r_ws_qa.json()["success"])
+            qa_json = r_ws_qa.json()
+            self.assertTrue(qa_json["success"])
+            tid = qa_json["thread"]["id"]
+
+            r_ws_qa2 = lead_client.post(
+                f"/workspaces/{ws.id}/copilot/",
+                data=f'{{"question": "Show verification command", "thread_id": {tid}}}',
+                content_type="application/json",
+            )
+            self.assertEqual(r_ws_qa2.status_code, 200)
+            self.assertEqual(r_ws_qa2.json()["thread"]["id"], tid)
+
+            r_list = lead_client.get(f"/workspaces/{ws.id}/copilot/threads/")
+            self.assertEqual(r_list.status_code, 200)
+            self.assertEqual(len(r_list.json()["threads"]), 1)
+
+            r_detail = lead_client.get(f"/workspaces/{ws.id}/copilot/threads/{tid}/")
+            self.assertEqual(r_detail.status_code, 200)
+            self.assertEqual(len(r_detail.json()["messages"]), 4)
+
+            r_del = lead_client.post(f"/workspaces/{ws.id}/copilot/threads/{tid}/delete/")
+            self.assertEqual(r_del.status_code, 200)
+            self.assertEqual(len(lead_client.get(f"/workspaces/{ws.id}/copilot/threads/").json()["threads"]), 0)
 
         # Verify Permanent Chart Image Embedding in DOCX & PDF Exports
         import io
