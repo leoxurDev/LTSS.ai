@@ -1,0 +1,29 @@
+# Virtual environments
+venv/
+.venv/
+env/
+
+# Python cache
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Local SQLite database (contains user data & API/SMTP settings)
+*.db
+*.sqlite
+*.sqlite3
+
+# Environment / secrets
+.env
+.env.*
+
+# Runtime media uploads & extracted frames
+static/uploads/*
+static/frames/*
+!static/uploads/.gitkeep
+!static/frames/.gitkeep
+
+# OS & stray files
+.DS_Store
+**/.DS_Store
+C:

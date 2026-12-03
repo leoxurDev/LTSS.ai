@@ -1,0 +1,375 @@
+{% extends "base.html" %}
+
+{% block title %}Settings - Gemini &amp; SMTP Configuration | LTSS{% endblock %}
+
+{% block content %}
+<div class="max-w-4xl mx-auto space-y-8">
+  <!-- Header Bar (macOS Glassmorphic Window) -->
+  <div
+    class="glass-card-elevated p-6 sm:p-7 flex flex-col sm:flex-row sm:items-center justify-between gap-4 border border-white/80 shadow-apple-glass relative overflow-hidden">
+    <div class="space-y-1">
+      <div class="flex items-center space-x-2 pb-1">
+        <span class="w-2 h-2 rounded-full bg-brand-500"></span>
+        <span class="text-[11px] font-bold text-slate-500 font-mono tracking-wider uppercase">System Preferences</span>
+      </div>
+      <h1 class="text-2xl font-bold text-slate-900 tracking-tight">System &amp; AI Engine Configuration</h1>
+      <p class="text-xs text-slate-500">Configure your Google Gemini API Key and SMTP credentials for automated SME
+        approvals.</p>
+    </div>
+    <div>
+      <a href="/"
+        class="px-4 py-2 text-xs font-semibold text-slate-700 bg-white/80 hover:bg-white rounded-xl border border-white/80 shadow-xs hover:shadow-sm transition-all inline-flex items-center space-x-1.5">
+        <i class="fa-solid fa-arrow-left text-slate-400"></i>
+        <span>Back to Dashboard</span>
+      </a>
+    </div>
+  </div>
+
+  <form action="/settings/save" method="POST" class="space-y-8">
+    <!-- SECTION 1: Google Gemini API Configuration -->
+    <div class="glass-card overflow-hidden border border-white/80 shadow-apple-glass">
+      <div class="p-6 border-b border-white/60 bg-white/40 flex items-center justify-between">
+        <div class="flex items-center space-x-3.5">
+          <div
+            class="w-10 h-10 rounded-2xl bg-gradient-to-tr from-brand-600 via-indigo-600 to-purple-600 text-white flex items-center justify-center text-lg shadow-md shadow-brand-500/20">
+            <i class="fa-solid fa-brain"></i>
+          </div>
+          <div>
+            <h2 class="text-base font-bold text-slate-900">Google Gemini Multimodal API Configuration</h2>
+            <p class="text-xs text-slate-500">Powers multimodal video/audio transcription, SUDs, SOPs, and AI Copilot
+            </p>
+          </div>
+        </div>
+        <div>
+          {% if settings.gemini_api_key.has_value %}
+          <span
+            class="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800 border border-emerald-200 shadow-xs">
+            <i class="fa-solid fa-circle-check mr-1.5 text-[10px]"></i> API Key Configured
+          </span>
+          {% else %}
+          <span
+            class="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-100 text-amber-800 border border-amber-200 shadow-xs animate-pulse">
+            <i class="fa-solid fa-triangle-exclamation mr-1.5 text-[10px]"></i> API Key Required
+          </span>
+          {% endif %}
+        </div>
+      </div>
+
+      <div class="p-6 space-y-5">
+        <div>
+          <label class="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1.5">Google Gemini API
+            Key *</label>
+          <div class="relative">
+            <input type="password" id="geminiApiKeyInput" name="gemini_api_key"
+              value="{{ settings.gemini_api_key.value }}" placeholder="AIzaSy..."
+              class="w-full pl-3.5 pr-24 py-2.5 bg-white/80 border border-slate-200/80 rounded-xl font-mono text-xs focus:ring-2 focus:ring-brand-500 focus:bg-white focus:outline-none shadow-xs">
+            <button type="button" onclick="togglePasswordVisibility('geminiApiKeyInput')"
+              class="absolute inset-y-0 right-10 pr-3 flex items-center text-slate-400 hover:text-slate-600">
+              <i class="fa-solid fa-eye text-xs"></i>
+            </button>
+          </div>
+          <p class="text-[11px] text-slate-500 mt-1">Get your free or enterprise API key from <a
+              href="https://aistudio.google.com/app/apikey" target="_blank"
+              class="text-brand-600 underline font-medium">Google AI Studio</a>.</p>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <label class="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1.5">Default Multimodal
+              Engine</label>
+            <select id="geminiModelSelect" name="gemini_model"
+              class="w-full px-3.5 py-2.5 bg-white/80 border border-slate-200/80 rounded-xl text-xs focus:ring-2 focus:ring-brand-500 focus:bg-white focus:outline-none shadow-xs font-medium">
+              <option value="gemini-2.0-flash" {% if settings.gemini_model.value=='gemini-2.0-flash' %}selected{% endif
+                %}>gemini-2.0-flash (Recommended, Fast &amp; Multimodal)</option>
+              <option value="gemini-2.5-flash" {% if settings.gemini_model.value=='gemini-2.5-flash' %}selected{% endif
+                %}>gemini-2.5-flash (Next-Gen)</option>
+              <option value="gemini-1.5-pro" {% if settings.gemini_model.value=='gemini-1.5-pro' %}selected{% endif %}>
+                gemini-1.5-pro (High Reasoning)</option>
+            </select>
+          </div>
+
+          <div>
+            <label class="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1.5">Fallback Engine
+              Model</label>
+            <select name="gemini_fallback_model"
+              class="w-full px-3.5 py-2.5 bg-white/80 border border-slate-200/80 rounded-xl text-xs focus:ring-2 focus:ring-brand-500 focus:bg-white focus:outline-none shadow-xs font-medium">
+              <option value="gemini-2.0-flash-lite" {% if settings.gemini_fallback_model.value=='gemini-2.0-flash-lite'
+                %}selected{% endif %}>gemini-2.0-flash-lite (Ultra-Fast)</option>
+              <option value="gemini-1.5-flash" {% if settings.gemini_fallback_model.value=='gemini-1.5-flash'
+                %}selected{% endif %}>gemini-1.5-flash</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="pt-2 flex items-center space-x-3">
+          <button type="button" onclick="testGeminiConnection()"
+            class="px-4 py-2 bg-white/90 hover:bg-white text-slate-700 rounded-xl border border-slate-200/80 shadow-xs text-xs font-semibold flex items-center space-x-2 transition-all">
+            <i class="fa-solid fa-vial-circle-check text-brand-600"></i>
+            <span>Test Gemini Connectivity</span>
+          </button>
+        </div>
+
+        <div id="geminiTestResult" class="hidden p-3 rounded-xl text-xs font-medium"></div>
+      </div>
+    </div>
+
+    <!-- SECTION 2: SMTP Email & SME Approval Workflow -->
+    <div class="glass-card overflow-hidden border border-white/80 shadow-apple-glass">
+      <div class="p-6 border-b border-white/60 bg-white/40 flex items-center justify-between">
+        <div class="flex items-center space-x-3.5">
+          <div
+            class="w-10 h-10 rounded-2xl bg-gradient-to-tr from-sky-500 via-indigo-600 to-purple-600 text-white flex items-center justify-center text-lg shadow-md shadow-sky-500/20">
+            <i class="fa-solid fa-envelope-circle-check"></i>
+          </div>
+          <div>
+            <h2 class="text-base font-bold text-slate-900">SMTP Server &amp; SME Email Notifications</h2>
+            <p class="text-xs text-slate-500">Automatically dispatches approval requests to SMEs whenever SUD/SOP is
+              modified</p>
+          </div>
+        </div>
+        <div>
+          {% if settings.smtp_user.has_value %}
+          <span
+            class="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800 border border-emerald-200 shadow-xs">
+            <i class="fa-solid fa-circle-check mr-1.5 text-[10px]"></i> SMTP Configured
+          </span>
+          {% else %}
+          <span
+            class="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-slate-100 text-slate-600">
+            Optional / Unconfigured
+          </span>
+          {% endif %}
+        </div>
+      </div>
+      <p class="text-xs text-slate-500">Automatically dispatches approval requests to SMEs whenever SUD/SOP is modified
+      </p>
+    </div>
+</div>
+<div>
+  {% if settings.smtp_user.has_value %}
+  <span
+    class="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+    <i class="fa-solid fa-circle-check mr-1.5 text-[10px]"></i> SMTP Configured
+  </span>
+  {% else %}
+  <span class="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-slate-100 text-slate-600">
+    Optional / Unconfigured
+  </span>
+  {% endif %}
+</div>
+</div>
+
+<div class="p-6 space-y-5">
+  <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+    <div class="sm:col-span-2">
+      <label class="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">SMTP Host *</label>
+      <input type="text" name="smtp_host" value="{{ settings.smtp_host.value }}"
+        placeholder="smtp.gmail.com or smtp.office365.com"
+        class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-brand-500 focus:bg-white focus:outline-none">
+    </div>
+
+    <div>
+      <label class="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">SMTP Port *</label>
+      <input type="number" name="smtp_port" value="{{ settings.smtp_port.value }}" placeholder="587"
+        class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-brand-500 focus:bg-white focus:outline-none">
+    </div>
+  </div>
+
+  <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+    <div>
+      <label class="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">SMTP Username / Email
+        *</label>
+      <input type="text" name="smtp_user" value="{{ settings.smtp_user.value }}" placeholder="notifications@company.com"
+        class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-brand-500 focus:bg-white focus:outline-none">
+    </div>
+
+    <div>
+      <label class="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">SMTP Password / App
+        Password</label>
+      <div class="relative">
+        <input type="password" id="smtpPasswordInput" name="smtp_password" value="{{ settings.smtp_password.value }}"
+          placeholder="••••••••"
+          class="w-full pl-3.5 pr-10 py-2.5 bg-slate-50 border border-slate-200 rounded-xl font-mono text-xs focus:ring-2 focus:ring-brand-500 focus:bg-white focus:outline-none">
+        <button type="button" onclick="togglePasswordVisibility('smtpPasswordInput')"
+          class="absolute inset-y-0 right-0 pr-3 flex items-center text-slate-400 hover:text-slate-600">
+          <i class="fa-solid fa-eye text-xs"></i>
+
+        </button>
+      </div>
+      <p class="text-[11px] text-slate-500 mt-1">For Gmail, use a 16-character Google App Password.</p>
+    </div>
+  </div>
+
+  <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+    <div>
+      <label class="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">Sender Email
+        Address</label>
+      <input type="email" name="smtp_from_email" value="{{ settings.smtp_from_email.value }}"
+        placeholder="no-reply@company.com"
+        class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-brand-500 focus:bg-white focus:outline-none">
+    </div>
+
+    <div>
+      <label class="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">Sender Display
+        Name</label>
+      <input type="text" name="smtp_from_name" value="{{ settings.smtp_from_name.value }}"
+        placeholder="LTSS Knowledge Management"
+        class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-brand-500 focus:bg-white focus:outline-none">
+    </div>
+  </div>
+
+  <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 items-center">
+    <div>
+      <label class="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">Application Base
+        URL</label>
+      <input type="text" name="base_url" value="{{ settings.base_url.value }}" placeholder="http://localhost:8000"
+        class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-brand-500 focus:bg-white focus:outline-none">
+      <p class="text-[11px] text-slate-500 mt-1">Base domain used in email review links sent to SMEs.</p>
+    </div>
+
+    <div class="flex items-center space-x-3 pt-4">
+      <input type="checkbox" id="smtp_use_tls" name="smtp_use_tls" value="true" {% if
+        settings.smtp_use_tls.value=='true' %}checked{% endif %}
+        class="w-4 h-4 text-brand-600 rounded border-slate-300 focus:ring-brand-500">
+      <label for="smtp_use_tls" class="text-xs font-medium text-slate-700 cursor-pointer">
+        Enable STARTTLS encryption (recommended for port 587)
+      </label>
+    </div>
+  </div>
+
+  <div class="pt-2 border-t border-slate-100 flex items-center justify-between">
+    <div class="text-xs text-slate-500">Verify SMTP settings before deploying to SMEs:</div>
+    <button type="button" onclick="document.getElementById('testSmtpModal').classList.remove('hidden')"
+      class="py-2 px-3.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-xl text-xs transition-colors flex items-center space-x-1.5">
+      <i class="fa-regular fa-paper-plane text-slate-500"></i>
+      <span>Send Test Email</span>
+    </button>
+  </div>
+</div>
+</div>
+
+<!-- Submit Save Button -->
+<div class="flex items-center justify-end space-x-3">
+  <a href="/" class="px-5 py-2.5 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-xl transition-colors">
+    Cancel
+  </a>
+  <button type="submit"
+    class="px-6 py-2.5 bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold rounded-xl shadow-lg shadow-brand-600/30 hover:shadow-brand-600/40 transition-all flex items-center space-x-2">
+    <i class="fa-solid fa-floppy-disk"></i>
+    <span>Save All Configuration</span>
+  </button>
+</div>
+</form>
+</div>
+
+<!-- Modal: Test SMTP Email -->
+<div id="testSmtpModal"
+  class="hidden fixed inset-0 z-50 overflow-y-auto bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-4">
+  <div class="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200">
+    <div class="flex justify-between items-center mb-4">
+      <h3 class="text-base font-bold text-slate-900">Send Test Email</h3>
+      <button onclick="document.getElementById('testSmtpModal').classList.add('hidden')"
+        class="text-slate-400 hover:text-slate-600 p-1">
+        <i class="fa-solid fa-xmark"></i>
+      </button>
+    </div>
+    <div class="space-y-4">
+      <p class="text-xs text-slate-600">Enter a recipient email address to verify that your SMTP server sends outbound
+        messages properly.</p>
+      <div>
+        <label class="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1">Recipient Email
+          *</label>
+        <input type="email" id="testEmailRecipient" placeholder="my.email@company.com"
+          class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-brand-500 focus:bg-white focus:outline-none">
+      </div>
+      <div id="smtpTestResult" class="hidden p-3 rounded-xl text-xs"></div>
+      <div class="flex justify-end space-x-3 pt-2">
+        <button type="button" onclick="document.getElementById('testSmtpModal').classList.add('hidden')"
+          class="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-xl">Close</button>
+        <button type="button" onclick="executeSmtpTest()"
+          class="px-5 py-2 bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold rounded-xl shadow-md flex items-center space-x-1.5">
+          <i class="fa-solid fa-paper-plane"></i>
+          <span>Send Now</span>
+        </button>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+  function togglePasswordVisibility(id) {
+    const input = document.getElementById(id);
+    if (input.type === 'password') {
+      input.type = 'text';
+    } else {
+      input.type = 'password';
+    }
+  }
+
+  async function testGeminiConnection() {
+    const key = document.getElementById('geminiApiKeyInput').value;
+    const model = document.getElementById('geminiModelSelect').value;
+    const resDiv = document.getElementById('geminiTestResult');
+    resDiv.classList.remove('hidden', 'bg-emerald-50', 'text-emerald-800', 'bg-rose-50', 'text-rose-800');
+    resDiv.classList.add('bg-slate-100', 'text-slate-700');
+    resDiv.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-2"></i> Connecting to Google Gemini API...';
+
+    try {
+      const response = await fetch('/settings/test-gemini', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ api_key: key, model: model })
+      });
+      const data = await response.json();
+      resDiv.classList.remove('bg-slate-100', 'text-slate-700');
+
+      if (data.success) {
+        resDiv.classList.add('bg-emerald-50', 'text-emerald-800', 'border', 'border-emerald-200');
+        resDiv.innerHTML = `<i class="fa-solid fa-circle-check text-emerald-600 mr-2"></i> <strong>Success:</strong> ${data.message} (Gemini Output: "${data.response}")`;
+      } else {
+        resDiv.classList.add('bg-rose-50', 'text-rose-800', 'border', 'border-rose-200');
+        resDiv.innerHTML = `<i class="fa-solid fa-triangle-exclamation text-rose-600 mr-2"></i> <strong>Error:</strong> ${data.error}`;
+      }
+    } catch (e) {
+      resDiv.classList.add('bg-rose-50', 'text-rose-800');
+      resDiv.innerHTML = `<i class="fa-solid fa-triangle-exclamation mr-2"></i> Failed to communicate with server: ${e.message}`;
+    }
+  }
+
+  async function executeSmtpTest() {
+    const recipient = document.getElementById('testEmailRecipient').value;
+    const resDiv = document.getElementById('smtpTestResult');
+    if (!recipient) {
+      alert('Please enter a recipient email.');
+      return;
+    }
+
+    resDiv.classList.remove('hidden', 'bg-emerald-50', 'text-emerald-800', 'bg-rose-50', 'text-rose-800');
+    resDiv.classList.add('bg-slate-100', 'text-slate-700');
+    resDiv.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-2"></i> Sending test email via SMTP...';
+
+    try {
+      const response = await fetch('/settings/test-smtp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ to_email: recipient })
+      });
+      const data = await response.json();
+      resDiv.classList.remove('bg-slate-100', 'text-slate-700');
+
+      if (data.success) {
+        resDiv.classList.add('bg-emerald-50', 'text-emerald-800', 'border', 'border-emerald-200');
+        resDiv.innerHTML = `<i class="fa-solid fa-circle-check text-emerald-600 mr-2"></i> <strong>Success:</strong> ${data.message}`;
+      } else {
+        resDiv.classList.add('bg-rose-50', 'text-rose-800', 'border', 'border-rose-200');
+        resDiv.innerHTML = `<i class="fa-solid fa-triangle-exclamation text-rose-600 mr-2"></i> <strong>SMTP Error:</strong> ${data.error}`;
+      }
+    } catch (e) {
+      resDiv.classList.add('bg-rose-50', 'text-rose-800');
+      resDiv.innerHTML = `<i class="fa-solid fa-triangle-exclamation mr-2"></i> Failed to test SMTP: ${e.message}`;
+    }
+  }
+</script>
+{% endblock %}

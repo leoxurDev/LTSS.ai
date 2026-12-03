@@ -1,0 +1,1410 @@
+{% extends "base.html" %}
+
+{% block title %}{{ application.name }} - Enterprise Knowledge Transfer | LTSS{% endblock %}
+
+{% block content %}
+<div class="space-y-6">
+  <!-- Breadcrumb -->
+  <nav class="flex items-center text-xs text-slate-500 space-x-2">
+    <a href="/" class="hover:text-brand-600 transition-colors">Applications</a>
+    <i class="fa-solid fa-chevron-right text-[10px] text-slate-400"></i>
+    <span class="text-slate-800 font-semibold">{{ application.name }}</span>
+  </nav>
+
+  <!-- Application Header Banner (Apple macOS Glassmorphic Header) -->
+  <div class="glass-card-elevated p-6 sm:p-8 rounded-3xl border border-white/80 shadow-apple-glass flex flex-col md:flex-row md:items-center justify-between gap-6 relative overflow-hidden">
+    <div class="space-y-2">
+      <div class="flex items-center space-x-2 pb-0.5">
+        <span class="w-2 h-2 rounded-full bg-brand-500"></span>
+        <span class="text-[11px] font-bold text-slate-500 font-mono tracking-wider uppercase">System Architecture Hub</span>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2.5">
+        <h1 class="text-2xl font-bold text-slate-900 tracking-tight">{{ application.name }}</h1>
+        <span class="px-3 py-1 text-xs font-semibold rounded-full bg-white/90 text-brand-700 border border-brand-200/80 shadow-xs">
+          {{ application.domain or 'Enterprise' }}
+        </span>
+        {% if app_sud %}
+        <span id="appSudHeaderBadge" class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-indigo-50/90 text-brand-700 border border-indigo-200 shadow-xs">
+          Enterprise SUD v{{ app_sud.version }}.0
+        </span>
+        {% endif %}
+      </div>
+
+      <p class="text-xs text-slate-600 max-w-3xl leading-relaxed">
+        {{ application.description or 'Enterprise Knowledge Transfer application repository.' }}
+      </p>
+
+      {% if application.sme_default_email %}
+      <div class="flex items-center text-xs text-slate-500 pt-0.5">
+        <i class="fa-regular fa-envelope text-slate-400 mr-2 text-xs"></i>
+        <span>Default SME Technical Authority: <strong>{{ application.sme_default_email }}</strong></span>
+      </div>
+      {% endif %}
+    </div>
+
+    <div class="flex flex-wrap items-center gap-2.5 flex-shrink-0">
+      {% if app_sud %}
+      <!-- AI Copilot Editor Trigger -->
+      <button onclick="openAppCopilotDrawer()" type="button"
+        class="apple-intelligence-border px-4 py-2.5 bg-white/95 hover:bg-white text-slate-800 text-xs font-bold rounded-2xl shadow-apple-glass flex items-center space-x-2 transition-all hover:scale-105 active:scale-95 group">
+        <i class="fa-solid fa-wand-magic-sparkles text-transparent bg-clip-text bg-gradient-to-r from-purple-500 via-brand-500 to-indigo-500 text-sm group-hover:rotate-12 transition-transform"></i>
+        <span>✨ AI Copilot Editor</span>
+      </button>
+      {% endif %}
+
+      <button onclick="openGenerateSudModal()"
+        class="px-4 py-2.5 bg-gradient-to-r from-brand-600 to-indigo-600 hover:from-brand-700 hover:to-indigo-700 text-white text-xs font-semibold rounded-2xl shadow-md transition-all flex items-center space-x-2 active:scale-95">
+        <i class="fa-solid fa-wand-magic-sparkles"></i>
+        <span>Generate Application SUD</span>
+      </button>
+
+      <button onclick="document.getElementById('newSessionModal').classList.remove('hidden')"
+        class="px-4 py-2.5 bg-white/80 hover:bg-white text-slate-700 text-xs font-semibold rounded-2xl border border-white/80 shadow-xs transition-all flex items-center space-x-2 active:scale-95">
+        <i class="fa-solid fa-plus"></i>
+        <span>Add Session</span>
+      </button>
+    </div>
+  </div>
+
+  <!-- Main Navigation Tabs (macOS Segmented Bar) -->
+  <div class="glass-card-elevated px-6 py-2 border border-white/80 shadow-apple-glass flex items-center justify-between">
+    <nav class="apple-segmented-bar flex space-x-1" aria-label="Tabs">
+      <button onclick="switchAppTab('sessionsTab')" id="tabBtn-sessionsTab"
+        class="py-1.5 px-3.5 rounded-lg font-bold text-xs text-brand-700 bg-white shadow-xs transition-all flex items-center space-x-2">
+        <i class="fa-solid fa-video text-brand-600"></i>
+        <span>KT Sessions</span>
+        <span class="ml-1 px-1.5 py-0.2 rounded-full text-[10px] bg-slate-100 text-slate-600 font-semibold">{{ application.sessions|length }}</span>
+      </button>
+
+      <button onclick="switchAppTab('sudTab')" id="tabBtn-sudTab"
+        class="py-1.5 px-3.5 rounded-lg font-medium text-xs text-slate-600 hover:text-slate-900 transition-all flex items-center space-x-2">
+        <i class="fa-solid fa-network-wired text-slate-400"></i>
+        <span>Enterprise SUD Blueprint</span>
+        {% if app_sud %}
+        <span class="ml-1 px-1.5 py-0.2 rounded-full text-[10px] bg-emerald-100 text-emerald-800 font-bold">Ready</span>
+        {% else %}
+        <span class="ml-1 px-1.5 py-0.2 rounded-full text-[10px] bg-amber-100 text-amber-800 font-medium">Pending Synthesis</span>
+        {% endif %}
+      </button>
+    </nav>
+  </div>
+
+  <!-- TAB 1: SESSIONS LIST -->
+  <div id="sessionsTab" class="bg-white rounded-b-2xl border border-slate-200/80 shadow-sm overflow-hidden">
+    <div class="px-6 py-4 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div>
+        <h2 class="text-base font-bold text-slate-900">Recorded Knowledge Transfer Sessions</h2>
+        <p class="text-xs text-slate-500">Each session ingests video/audio recordings to produce full-length transcripts and operational SOP runbooks.</p>
+      </div>
+
+      <div class="flex items-center space-x-2">
+        <form action="/applications/{{ application.id }}/sessions/demo" method="POST">
+          <button type="submit" class="px-3.5 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-semibold rounded-lg border border-indigo-200 transition-colors flex items-center space-x-1.5">
+            <i class="fa-solid fa-wand-magic-sparkles text-indigo-500"></i>
+            <span>Add Demo Session</span>
+          </button>
+        </form>
+      </div>
+    </div>
+
+    {% if application.sessions|length == 0 %}
+    <div class="p-12 text-center">
+      <div class="w-14 h-14 rounded-2xl bg-slate-100 text-slate-400 flex items-center justify-center text-xl mx-auto mb-3">
+        <i class="fa-solid fa-video-slash"></i>
+      </div>
+      <h3 class="text-base font-bold text-slate-900 mb-1">No Sessions Added Yet</h3>
+      <p class="text-sm text-slate-500 max-w-sm mx-auto mb-5">
+        Upload recording files or paste video URLs to extract full-length transcripts with screenshots and operational SOP runbooks.
+      </p>
+      <div class="flex items-center justify-center space-x-3">
+        <form action="/applications/{{ application.id }}/sessions/demo" method="POST">
+          <button type="submit" class="px-4 py-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-semibold rounded-xl border border-indigo-200">
+            <i class="fa-solid fa-wand-magic-sparkles mr-1.5"></i> Try With Demo Session
+          </button>
+        </form>
+        <button onclick="document.getElementById('newSessionModal').classList.remove('hidden')"
+          class="px-4 py-2 bg-brand-600 hover:bg-brand-700 text-white text-xs font-semibold rounded-xl">
+          <i class="fa-solid fa-plus mr-1.5"></i> Add First Session
+        </button>
+      </div>
+    </div>
+    {% else %}
+    <div class="overflow-x-auto">
+      <table class="w-full text-left border-collapse">
+        <thead>
+          <tr class="bg-slate-50/75 border-b border-slate-100 text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
+            <th class="py-3.5 px-6">Session &amp; Topic</th>
+            <th class="py-3.5 px-4">Duration</th>
+            <th class="py-3.5 px-4">Designated SME</th>
+            <th class="py-3.5 px-4">Source Type</th>
+            <th class="py-3.5 px-4">Session Documents</th>
+            <th class="py-3.5 px-6 text-right">Actions</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-100 text-sm">
+          {% for session in application.sessions %}
+          {% set has_trans = session.documents|selectattr("doc_type", "equalto", "TRANSCRIPT")|list|length > 0 %}
+          {% set has_sop = session.documents|selectattr("doc_type", "equalto", "SOP")|list|length > 0 %}
+          <tr class="hover:bg-slate-50/50 transition-colors">
+            <td class="py-4 px-6">
+              <a href="/sessions/{{ session.id }}" class="font-bold text-slate-900 hover:text-brand-600 transition-colors block">
+                {{ session.name }}
+              </a>
+              <span class="text-xs text-slate-400">Created {{ session.created_at.strftime('%Y-%m-%d %H:%M') if session.created_at else '' }}</span>
+            </td>
+
+            <td class="py-4 px-4 font-mono text-xs text-slate-600">
+              <i class="fa-regular fa-clock mr-1 text-slate-400"></i>
+              {{ session.duration or 'Auto-detect' }}
+            </td>
+
+            <td class="py-4 px-4 text-xs">
+              <div class="font-medium text-slate-800">{{ session.sme_name or 'Unassigned' }}</div>
+              {% if session.sme_email %}
+              <div class="text-slate-400 truncate max-w-[160px]">{{ session.sme_email }}</div>
+              {% endif %}
+            </td>
+
+            <td class="py-4 px-4">
+              {% if session.source_type == 'manual_upload' %}
+              <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-purple-50 text-purple-700 border border-purple-200">
+                <i class="fa-solid fa-file-arrow-up mr-1 text-[10px]"></i> File Upload
+              </span>
+              {% elif session.source_type == 'gdrive' %}
+              <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-emerald-50 text-emerald-700 border border-emerald-200">
+                <i class="fa-brands fa-google-drive mr-1 text-[10px]"></i> Google Drive
+              </span>
+              {% elif session.source_type == 'sharepoint' %}
+              <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-blue-50 text-blue-700 border border-blue-200">
+                <i class="fa-brands fa-microsoft mr-1 text-[10px]"></i> SharePoint
+              </span>
+              {% else %}
+              <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-amber-50 text-amber-700 border border-amber-200">
+                <i class="fa-solid fa-link mr-1 text-[10px]"></i> Video URL
+              </span>
+              {% endif %}
+            </td>
+
+            <td class="py-4 px-4">
+              <div class="flex flex-wrap items-center gap-1.5">
+                {% if has_trans %}
+                <span class="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                  <i class="fa-solid fa-file-lines mr-1 text-[9px]"></i> Transcript Ready
+                </span>
+                {% else %}
+                <span class="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-medium bg-slate-100 text-slate-600">
+                  Transcript Pending
+                </span>
+                {% endif %}
+
+                {% if has_sop %}
+                <span class="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
+                  <i class="fa-solid fa-clipboard-check mr-1 text-[9px]"></i> SOP Ready
+                </span>
+                {% endif %}
+              </div>
+            </td>
+
+            <td class="py-4 px-6 text-right space-x-2">
+              <a href="/sessions/{{ session.id }}"
+                class="px-3 py-1.5 bg-brand-50 hover:bg-brand-100 text-brand-700 text-xs font-semibold rounded-lg transition-colors inline-flex items-center space-x-1">
+                <span>Open Session</span>
+                <i class="fa-solid fa-arrow-right text-[10px]"></i>
+              </a>
+
+              <form action="/sessions/{{ session.id }}/delete" method="POST" class="inline-block" onsubmit="return confirm('Delete this session?');">
+                <button type="submit" class="p-1.5 text-slate-400 hover:text-rose-600 transition-colors">
+                  <i class="fa-regular fa-trash-can"></i>
+                </button>
+              </form>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% endif %}
+  </div>
+
+  <!-- TAB 2: ENTERPRISE APPLICATION SUD -->
+  <div id="sudTab" class="hidden bg-white rounded-b-2xl border border-slate-200/80 shadow-sm overflow-hidden">
+    {% if app_sud %}
+    <!-- Document Control Toolbar -->
+    <div class="px-6 py-4 bg-slate-50/75 border-b border-slate-200/80 flex flex-wrap items-center justify-between gap-4">
+      <div class="flex items-center space-x-3">
+        <span class="px-3 py-1 text-xs font-bold rounded-full bg-brand-50 text-brand-700 border border-brand-200">
+          VERSION: v{{ app_sud.version }}.0
+        </span>
+        {% if app_sud.status == 'approved' %}
+        <span class="px-2.5 py-0.5 text-xs font-semibold rounded-full bg-emerald-100 text-emerald-800">
+          <i class="fa-solid fa-circle-check mr-1"></i> Approved by SME
+        </span>
+        {% elif app_sud.status == 'pending_approval' %}
+        <span class="px-2.5 py-0.5 text-xs font-semibold rounded-full bg-amber-100 text-amber-800 animate-pulse">
+          <i class="fa-solid fa-clock-rotate-left mr-1"></i> Pending SME Approval
+        </span>
+        {% else %}
+        <span class="px-2.5 py-0.5 text-xs font-semibold rounded-full bg-slate-200 text-slate-700">
+          Draft / Working Revision
+        </span>
+        {% endif %}
+        <span class="text-xs text-slate-400">Updated: {{ app_sud.updated_at.strftime('%Y-%m-%d %H:%M') if app_sud.updated_at else '' }}</span>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2">
+        <!-- AI Copilot Button -->
+        <button type="button" onclick="openAppCopilotDrawer()"
+          class="apple-intelligence-border px-3.5 py-2 bg-white/95 hover:bg-white text-slate-800 text-xs font-bold rounded-xl shadow-xs flex items-center space-x-1.5 transition-all hover:scale-105 active:scale-95 group">
+          <i class="fa-solid fa-wand-magic-sparkles text-transparent bg-clip-text bg-gradient-to-r from-purple-500 to-brand-500 group-hover:rotate-12 transition-transform"></i>
+          <span>✨ AI Copilot</span>
+        </button>
+
+        <button type="button" onclick="openGenerateSudModal()"
+          class="px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-xl border border-slate-200 transition-colors flex items-center space-x-1.5" title="Re-generate SUD across updated sessions or topics">
+          <i class="fa-solid fa-arrows-rotate text-slate-500"></i>
+          <span>Re-synthesize SUD</span>
+        </button>
+
+        <button type="button" onclick="toggleAppSudEdit()"
+          class="px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-xl border border-slate-200 transition-colors flex items-center space-x-1.5">
+          <i class="fa-regular fa-pen-to-square text-slate-500"></i>
+          <span id="appSudEditBtnText">Edit Document</span>
+        </button>
+
+        <button type="button" onclick="openAppApprovalModal()"
+          class="px-3.5 py-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-semibold rounded-xl border border-indigo-200 transition-colors flex items-center space-x-1.5">
+          <i class="fa-regular fa-paper-plane text-indigo-500"></i>
+          <span>Request SME Approval (SMTP)</span>
+        </button>
+
+        <!-- Download Dropdown -->
+        <div class="relative inline-block text-left" id="appExportDropdownContainer">
+          <button type="button" onclick="toggleAppExportDropdown()"
+            class="px-3.5 py-2 bg-brand-600 hover:bg-brand-700 text-white text-xs font-semibold rounded-xl shadow-sm transition-all flex items-center space-x-1.5">
+            <i class="fa-solid fa-download"></i>
+            <span>Download</span>
+            <i class="fa-solid fa-chevron-down text-[10px] ml-1"></i>
+          </button>
+          <div id="appExportDropdown" class="hidden absolute right-0 mt-2 w-48 rounded-xl shadow-xl bg-white ring-1 ring-black ring-opacity-5 divide-y divide-slate-100 focus:outline-none z-50">
+            <div class="py-1">
+              <a href="/documents/{{ app_sud.id }}/export/docx" class="group flex items-center px-4 py-2.5 text-xs text-slate-700 hover:bg-brand-50 hover:text-brand-700 transition-colors">
+                <i class="fa-regular fa-file-word text-blue-600 mr-3 text-sm"></i> Microsoft Word (.docx)
+              </a>
+              <a href="/documents/{{ app_sud.id }}/export/pdf" class="group flex items-center px-4 py-2.5 text-xs text-slate-700 hover:bg-brand-50 hover:text-brand-700 transition-colors">
+                <i class="fa-regular fa-file-pdf text-rose-600 mr-3 text-sm"></i> PDF Document (.pdf)
+              </a>
+              <a href="/documents/{{ app_sud.id }}/export/md" class="group flex items-center px-4 py-2.5 text-xs text-slate-700 hover:bg-brand-50 hover:text-brand-700 transition-colors">
+                <i class="fa-brands fa-markdown text-slate-600 mr-3 text-sm"></i> GitHub Markdown (.md)
+              </a>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Live Rendered Markdown Document View -->
+    <div id="appSudViewMode" class="p-8 sm:p-12">
+      <div id="appSudMarkdownRendered" class="prose prose-slate max-w-none">
+        <!-- Rendered by marked.js + Mermaid -->
+      </div>
+    </div>
+
+    <!-- Interactive Markdown Editor Mode -->
+    <div id="appSudEditMode" class="hidden p-6 sm:p-8 space-y-4">
+      <form action="/documents/{{ app_sud.id }}/update" method="POST" class="space-y-4">
+        <div class="flex items-center justify-between pb-2 border-b border-slate-200">
+          <label class="block text-xs font-bold text-slate-700 uppercase tracking-wider">Enterprise SUD Markdown Editor</label>
+          <span class="text-xs text-slate-500">Supports GitHub Markdown, Mermaid.js Architecture Diagrams &amp; Embedded Video Blueprints</span>
+        </div>
+
+        <!-- Video Screenshots Gallery Toolbar across Sessions -->
+        {% if app_screenshots %}
+        <div class="bg-slate-800 px-3.5 py-2 rounded-t-xl border border-b-0 border-slate-700 flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center space-x-2 text-slate-300 text-xs font-semibold">
+            <i class="fa-solid fa-photo-film text-brand-400"></i>
+            <span>Session Visual Blueprints Gallery ({{ app_screenshots|length }} frames captured)</span>
+          </div>
+          <button type="button" onclick="toggleAppFramePicker()" class="text-[11px] text-brand-300 hover:text-brand-200 font-semibold underline cursor-pointer">
+            Toggle Screenshot Picker
+          </button>
+        </div>
+
+        <div id="appFramePicker" class="bg-slate-900 p-3 rounded-b-xl border border-t-0 border-slate-700 mb-2 overflow-x-auto">
+          <p class="text-[11px] text-slate-400 mb-2">Click any screenshot to insert it at your cursor in the Markdown editor:</p>
+          <div class="flex items-center space-x-3 pb-1">
+            {% for frame in app_screenshots %}
+            <div class="flex-shrink-0 group relative cursor-pointer" onclick="insertScreenshotToAppSud('{{ frame.image_path }}', '{{ frame.caption|replace('\'', '') }}')">
+              <img src="{{ frame.image_path }}" class="h-20 w-32 object-cover rounded-lg border border-slate-700 group-hover:border-brand-400 group-hover:ring-2 group-hover:ring-brand-400 transition-all shadow-md">
+              <div class="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity rounded-lg flex items-center justify-center text-white text-[10px] font-bold">
+                <i class="fa-solid fa-plus mr-1"></i> Insert
+              </div>
+            </div>
+            {% endfor %}
+          </div>
+        </div>
+        {% endif %}
+
+        <textarea name="content" id="appSudRawTextarea" rows="28"
+          class="w-full px-4 py-3 bg-slate-900 text-slate-100 font-mono text-xs rounded-xl border border-slate-700 focus:ring-2 focus:ring-brand-500 focus:outline-none shadow-inner leading-relaxed">{{ app_sud.content }}</textarea>
+
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">Change Summary / Revision Notes *</label>
+          <input type="text" name="change_notes" required placeholder="e.g. Updated VPC CNI pod networking and added cluster autoscaling sequence diagram"
+            class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:ring-2 focus:ring-brand-500 focus:bg-white focus:outline-none">
+        </div>
+
+        <div class="flex items-center justify-end space-x-3 pt-3 border-t border-slate-100">
+          <button type="button" onclick="toggleAppSudEdit()"
+            class="px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-100 rounded-xl transition-colors">
+            Cancel
+          </button>
+          <button type="submit"
+            class="px-5 py-2 bg-brand-600 hover:bg-brand-700 text-white text-sm font-semibold rounded-xl shadow-md transition-all flex items-center space-x-2">
+            <i class="fa-regular fa-floppy-disk"></i>
+            <span>Save &amp; Bump Revision</span>
+          </button>
+        </div>
+      </form>
+    </div>
+    {% else %}
+    <!-- Empty State: SUD Not Generated Yet -->
+    <div class="p-16 text-center max-w-xl mx-auto space-y-4">
+      <div class="w-16 h-16 rounded-3xl bg-indigo-50 text-brand-600 flex items-center justify-center text-2xl mx-auto shadow-inner border border-indigo-100">
+        <i class="fa-solid fa-network-wired"></i>
+      </div>
+      <h3 class="text-xl font-bold text-slate-900 tracking-tight">Enterprise Master System Understanding Document (SUD)</h3>
+      <p class="text-sm text-slate-600 leading-relaxed">
+        Synthesize spoken technical transcripts, operational procedures, and visual blueprints across your sessions into a definitive, multi-diagram architecture document.
+      </p>
+      <div class="pt-2">
+        <button onclick="openGenerateSudModal()"
+          class="px-5 py-3 bg-brand-600 hover:bg-brand-700 text-white text-sm font-bold rounded-xl shadow-lg shadow-brand-600/25 transition-all inline-flex items-center space-x-2">
+          <i class="fa-solid fa-wand-magic-sparkles"></i>
+          <span>Configure &amp; Generate Master SUD</span>
+        </button>
+      </div>
+    </div>
+    {% endif %}
+  </div>
+</div>
+
+<!-- GENERATE APPLICATION SUD MODAL -->
+<div id="generateSudModal" class="hidden fixed inset-0 z-50 overflow-y-auto bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
+  <div class="bg-white rounded-2xl max-w-2xl w-full p-6 sm:p-8 shadow-2xl border border-slate-200 animate-in fade-in duration-200">
+    <div class="flex justify-between items-center mb-5 pb-3 border-b border-slate-100">
+      <div class="flex items-center space-x-3">
+        <div class="w-10 h-10 rounded-xl bg-brand-50 text-brand-600 flex items-center justify-center text-lg font-bold">
+          <i class="fa-solid fa-network-wired"></i>
+        </div>
+        <div>
+          <h3 class="text-lg font-bold text-slate-900">Synthesize Enterprise Master SUD</h3>
+          <p class="text-xs text-slate-500">Aggregate transcripts, SOP runbooks, and diagrams across sessions for {{ application.name }}</p>
+        </div>
+      </div>
+      <button onclick="document.getElementById('generateSudModal').classList.add('hidden')" class="text-slate-400 hover:text-slate-600 p-1">
+        <i class="fa-solid fa-xmark text-lg"></i>
+      </button>
+    </div>
+
+    <form action="/applications/{{ application.id }}/generate-sud" method="POST" onsubmit="handleSudFormSubmit(this)" class="space-y-5">
+      <!-- Session Selection -->
+      <div>
+        <label class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">
+          Select Sessions to Include *
+        </label>
+        
+        {% if application.sessions|length == 0 %}
+        <div class="p-4 bg-amber-50 rounded-xl border border-amber-200 text-xs text-amber-800">
+          <i class="fa-solid fa-triangle-exclamation mr-1"></i> No sessions found. Please add or ingest a session first before generating the SUD.
+        </div>
+        {% else %}
+        <div class="space-y-2 max-h-60 overflow-y-auto p-1">
+          {% for session in application.sessions %}
+          {% set has_trans = session.documents|selectattr("doc_type", "equalto", "TRANSCRIPT")|list|length > 0 %}
+          {% set has_sop = session.documents|selectattr("doc_type", "equalto", "SOP")|list|length > 0 %}
+          <label class="flex items-start p-3 bg-slate-50 hover:bg-brand-50/50 rounded-xl border border-slate-200 cursor-pointer transition-colors">
+            <input type="checkbox" name="session_ids" value="{{ session.id }}" checked
+              class="mt-1 h-4 w-4 rounded border-slate-300 text-brand-600 focus:ring-brand-500">
+            <div class="ml-3 flex-1">
+              <div class="flex items-center justify-between">
+                <span class="text-sm font-bold text-slate-900">{{ session.name }}</span>
+                <span class="text-xs text-slate-400 font-mono">{{ session.duration or 'Auto' }}</span>
+              </div>
+              <div class="flex items-center space-x-2 mt-1 text-xs text-slate-500">
+                <span>SME: {{ session.sme_name or 'Unassigned' }}</span>
+                <span>&bull;</span>
+                {% if has_trans %}
+                <span class="text-emerald-700 font-semibold"><i class="fa-solid fa-circle-check text-[10px] mr-1"></i>Transcript Ready</span>
+                {% else %}
+                <span class="text-slate-400">Transcript Pending</span>
+                {% endif %}
+                {% if has_sop %}
+                <span>&bull;</span>
+                <span class="text-blue-700 font-semibold"><i class="fa-solid fa-clipboard-check text-[10px] mr-1"></i>SOP Ready</span>
+                {% endif %}
+              </div>
+            </div>
+          </label>
+          {% endfor %}
+        </div>
+        {% endif %}
+      </div>
+
+      <!-- Synthesis Options -->
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+        <label class="flex items-center space-x-2 text-xs font-semibold text-slate-700 cursor-pointer">
+          <input type="checkbox" name="include_transcripts" value="true" checked class="h-4 w-4 rounded border-slate-300 text-brand-600 focus:ring-brand-500">
+          <span>Include Spoken Transcripts &amp; Architecture Notes</span>
+        </label>
+
+        <label class="flex items-center space-x-2 text-xs font-semibold text-slate-700 cursor-pointer">
+          <input type="checkbox" name="include_sops" value="true" checked class="h-4 w-4 rounded border-slate-300 text-brand-600 focus:ring-brand-500">
+          <span>Include Operational SOP Runbooks &amp; Steps</span>
+        </label>
+      </div>
+
+      <!-- Custom Focus Topics -->
+      <div>
+        <label class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
+          Custom Focus Topics &amp; Architecture Areas (Optional)
+        </label>
+        <textarea name="focus_topics" rows="3" placeholder="e.g. AWS EKS Control/Data Plane Architecture, VPC CNI pod networking, IRSA authentication, Karpenter autoscaling, and disaster recovery runbooks"
+          class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-brand-500 focus:bg-white focus:outline-none leading-relaxed"></textarea>
+        <p class="text-[11px] text-slate-500 mt-1">Specify any specialized topics or architectural facets you want the AI to emphasize across all sessions.</p>
+      </div>
+
+      <div class="flex items-center justify-end space-x-3 pt-4 border-t border-slate-100">
+        <button type="button" onclick="document.getElementById('generateSudModal').classList.add('hidden')"
+          class="px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-100 rounded-xl transition-colors">
+          Cancel
+        </button>
+        <button type="submit" id="generateSudSubmitBtn"
+          class="px-5 py-2.5 bg-brand-600 hover:bg-brand-700 text-white text-sm font-semibold rounded-xl shadow-lg shadow-brand-600/20 transition-all flex items-center space-x-2">
+          <i class="fa-solid fa-wand-magic-sparkles"></i>
+          <span>Synthesize Enterprise Master SUD</span>
+        </button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- APPLICATION SUD SME APPROVAL MODAL -->
+{% if app_sud %}
+<div id="appApprovalModal" class="hidden fixed inset-0 z-50 overflow-y-auto bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
+  <div class="bg-white rounded-2xl max-w-lg w-full p-6 sm:p-8 shadow-2xl border border-slate-200 animate-in fade-in duration-200">
+    <div class="flex justify-between items-center mb-5 pb-3 border-b border-slate-100">
+      <div>
+        <h3 class="text-lg font-bold text-slate-900">Request SME Sign-Off</h3>
+        <p class="text-xs text-slate-500">Dispatch approval review link for Enterprise SUD (v{{ app_sud.version }}.0)</p>
+      </div>
+      <button onclick="document.getElementById('appApprovalModal').classList.add('hidden')" class="text-slate-400 hover:text-slate-600 p-1">
+        <i class="fa-solid fa-xmark text-lg"></i>
+      </button>
+    </div>
+
+    <form action="/documents/{{ app_sud.id }}/request-approval" method="POST" class="space-y-4">
+      <div>
+        <label class="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">SME Lead Email Address</label>
+        <input type="email" readonly value="{{ application.sme_default_email or 'sme@enterprise.com' }}"
+          class="w-full px-3.5 py-2.5 bg-slate-100 border border-slate-200 rounded-xl text-sm font-mono text-slate-600 cursor-not-allowed">
+      </div>
+
+      <div>
+        <label class="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">Notes for SME Reviewer</label>
+        <textarea name="notes" rows="3" placeholder="Please review the synthesized multi-session System Understanding Document covering end-to-end architecture and operational procedures."
+          class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:ring-2 focus:ring-brand-500 focus:bg-white focus:outline-none"></textarea>
+      </div>
+
+      <div class="flex items-center justify-end space-x-3 pt-4 border-t border-slate-100">
+        <button type="button" onclick="document.getElementById('appApprovalModal').classList.add('hidden')"
+          class="px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-100 rounded-xl transition-colors">
+          Cancel
+        </button>
+        <button type="submit"
+          class="px-5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold rounded-xl shadow-md transition-all flex items-center space-x-2">
+          <i class="fa-regular fa-paper-plane"></i>
+          <span>Send Approval Email (SMTP)</span>
+        </button>
+      </div>
+    </form>
+  </div>
+</div>
+{% endif %}
+
+<!-- Image Zoom Modal -->
+<div id="imageModal" class="hidden fixed inset-0 z-50 overflow-y-auto bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4" onclick="closeImageModal()">
+  <div class="relative max-w-5xl w-full bg-slate-900 rounded-2xl overflow-hidden shadow-2xl border border-slate-700" onclick="event.stopPropagation()">
+    <div class="flex items-center justify-between px-6 py-4 bg-slate-800/80 border-b border-slate-700 text-white">
+      <h4 id="imageModalTitle" class="text-sm font-bold truncate">Architecture Blueprint</h4>
+      <button onclick="closeImageModal()" class="text-slate-400 hover:text-white transition-colors p-1">
+        <i class="fa-solid fa-xmark text-lg"></i>
+      </button>
+    </div>
+    <div class="p-4 flex items-center justify-center bg-slate-950 min-h-[300px]">
+      <img id="imageModalImg" src="" alt="Zoomed Diagram" class="max-h-[80vh] w-auto object-contain rounded-lg shadow-lg">
+    </div>
+  </div>
+</div>
+
+<!-- NEW SESSION MODAL -->
+<div id="newSessionModal" class="hidden fixed inset-0 z-50 overflow-y-auto bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-4">
+  <div class="bg-white rounded-2xl max-w-xl w-full p-6 sm:p-8 shadow-2xl border border-slate-200 animate-in fade-in duration-200">
+    <div class="flex justify-between items-center mb-6">
+      <div>
+        <h3 class="text-xl font-bold text-slate-900">Add Session to {{ application.name }}</h3>
+        <p class="text-xs text-slate-500 mt-0.5">Ingest recording and configure SME assignment</p>
+      </div>
+      <button onclick="document.getElementById('newSessionModal').classList.add('hidden')" class="text-slate-400 hover:text-slate-600 p-1">
+        <i class="fa-solid fa-xmark text-lg"></i>
+      </button>
+    </div>
+
+    <form action="/applications/{{ application.id }}/sessions/create" method="POST" enctype="multipart/form-data" class="space-y-4">
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div class="sm:col-span-2">
+          <label class="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">Session Name *</label>
+          <input type="text" name="name" required placeholder="e.g. Session 1: EKS Cluster Setup &amp; Networking"
+            class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:ring-2 focus:ring-brand-500 focus:bg-white focus:outline-none">
+        </div>
+
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">Duration</label>
+          <input type="text" name="duration" placeholder="e.g. 45 mins (or auto-detect)"
+            class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:ring-2 focus:ring-brand-500 focus:bg-white focus:outline-none">
+        </div>
+
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">SME Full Name</label>
+          <input type="text" name="sme_name" placeholder="e.g. Alex Vance"
+            class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:ring-2 focus:ring-brand-500 focus:bg-white focus:outline-none">
+        </div>
+
+        <div class="sm:col-span-2">
+          <label class="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">SME Approval Email *</label>
+          <input type="email" name="sme_email" required value="{{ application.sme_default_email or '' }}" placeholder="sme.approver@company.com"
+            class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:ring-2 focus:ring-brand-500 focus:bg-white focus:outline-none">
+          <p class="text-[11px] text-slate-500 mt-1">Approval request will be emailed to this SME when SUD changes are made.</p>
+        </div>
+      </div>
+
+      <!-- Ingestion Source Selector -->
+      <div class="pt-2">
+        <label class="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-2">Recording Ingestion Source *</label>
+        
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-4">
+          <label class="cursor-pointer">
+            <input type="radio" name="source_type" value="manual_upload" checked class="peer sr-only" onchange="toggleSourceInputs('manual_upload')">
+            <div class="p-2.5 text-center rounded-xl border border-slate-200 bg-slate-50 peer-checked:border-brand-600 peer-checked:bg-brand-50 peer-checked:text-brand-700 transition-all text-xs font-medium">
+              <i class="fa-solid fa-file-arrow-up block text-base mb-1"></i>
+              <span>File Upload</span>
+            </div>
+          </label>
+
+          <label class="cursor-pointer">
+            <input type="radio" name="source_type" value="gdrive" class="peer sr-only" onchange="toggleSourceInputs('gdrive')">
+            <div class="p-2.5 text-center rounded-xl border border-slate-200 bg-slate-50 peer-checked:border-brand-600 peer-checked:bg-brand-50 peer-checked:text-brand-700 transition-all text-xs font-medium">
+              <i class="fa-brands fa-google-drive block text-base mb-1"></i>
+              <span>Google Drive</span>
+            </div>
+          </label>
+
+          <label class="cursor-pointer">
+            <input type="radio" name="source_type" value="sharepoint" class="peer sr-only" onchange="toggleSourceInputs('sharepoint')">
+            <div class="p-2.5 text-center rounded-xl border border-slate-200 bg-slate-50 peer-checked:border-brand-600 peer-checked:bg-brand-50 peer-checked:text-brand-700 transition-all text-xs font-medium">
+              <i class="fa-brands fa-microsoft block text-base mb-1"></i>
+              <span>SharePoint</span>
+            </div>
+          </label>
+
+          <label class="cursor-pointer">
+            <input type="radio" name="source_type" value="url" class="peer sr-only" onchange="toggleSourceInputs('url')">
+            <div class="p-2.5 text-center rounded-xl border border-slate-200 bg-slate-50 peer-checked:border-brand-600 peer-checked:bg-brand-50 peer-checked:text-brand-700 transition-all text-xs font-medium">
+              <i class="fa-solid fa-link block text-base mb-1"></i>
+              <span>Video URL</span>
+            </div>
+          </label>
+        </div>
+
+        <!-- Conditional Input Fields -->
+        <div id="fileUploadContainer" class="p-4 border-2 border-dashed border-slate-200 rounded-xl bg-slate-50 text-center">
+          <i class="fa-solid fa-cloud-arrow-up text-2xl text-slate-400 mb-2"></i>
+          <p class="text-xs text-slate-600 mb-2">Select video or audio file (MP4, MKV, WebM, MP3, WAV, M4A)</p>
+          <input type="file" name="media_file" accept="video/*,audio/*" class="text-xs text-slate-500 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-brand-50 file:text-brand-700 hover:file:bg-brand-100">
+        </div>
+
+        <div id="urlInputContainer" class="hidden">
+          <label id="urlInputLabel" class="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">Link / URL *</label>
+          <input type="url" id="sourceUrlInput" name="source_url" placeholder="https://..."
+            class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:ring-2 focus:ring-brand-500 focus:bg-white focus:outline-none">
+          <p id="urlHint" class="text-[11px] text-slate-500 mt-1">Paste the shared link to download and process automatically.</p>
+        </div>
+      </div>
+
+      <div class="flex items-center justify-end space-x-3 pt-4 border-t border-slate-100">
+        <button type="button" onclick="document.getElementById('newSessionModal').classList.add('hidden')"
+          class="px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-100 rounded-xl transition-colors">
+          Cancel
+        </button>
+        <button type="submit"
+          class="px-5 py-2 bg-brand-600 hover:bg-brand-700 text-white text-sm font-semibold rounded-xl shadow-md transition-all">
+          Create &amp; Ingest Session
+        </button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<script>
+  function switchAppTab(tabId) {
+    document.getElementById('sessionsTab').classList.add('hidden');
+    document.getElementById('sudTab').classList.add('hidden');
+
+    const sessionsBtn = document.getElementById('tabBtn-sessionsTab');
+    const sudBtn = document.getElementById('tabBtn-sudTab');
+
+    sessionsBtn.className = "py-4 px-1 border-b-2 font-medium text-sm text-slate-500 border-transparent hover:text-slate-700 hover:border-slate-300 transition-colors flex items-center space-x-2";
+    sudBtn.className = "py-4 px-1 border-b-2 font-medium text-sm text-slate-500 border-transparent hover:text-slate-700 hover:border-slate-300 transition-colors flex items-center space-x-2";
+
+    document.getElementById(tabId).classList.remove('hidden');
+    const activeBtn = document.getElementById('tabBtn-' + tabId);
+    activeBtn.className = "py-4 px-1 border-b-2 font-bold text-sm text-brand-600 border-brand-600 transition-colors flex items-center space-x-2";
+
+    if (tabId === 'sudTab') {
+      renderAppMarkdownDocs();
+    }
+  }
+
+  function openGenerateSudModal() {
+    document.getElementById('generateSudModal').classList.remove('hidden');
+  }
+
+  function openAppApprovalModal() {
+    const modal = document.getElementById('appApprovalModal');
+    if (modal) modal.classList.remove('hidden');
+  }
+
+  function toggleAppExportDropdown() {
+    const d = document.getElementById('appExportDropdown');
+    if (d) d.classList.toggle('hidden');
+  }
+
+  window.addEventListener('click', function(e) {
+    const container = document.getElementById('appExportDropdownContainer');
+    const dropdown = document.getElementById('appExportDropdown');
+    if (container && dropdown && !container.contains(e.target)) {
+      dropdown.classList.add('hidden');
+    }
+  });
+
+  function toggleAppSudEdit() {
+    const viewMode = document.getElementById('appSudViewMode');
+    const editMode = document.getElementById('appSudEditMode');
+    const btnText = document.getElementById('appSudEditBtnText');
+
+    if (!viewMode || !editMode) return;
+
+    if (viewMode.classList.contains('hidden')) {
+      viewMode.classList.remove('hidden');
+      editMode.classList.add('hidden');
+      if (btnText) btnText.textContent = 'Edit Document';
+
+      const rawText = document.getElementById('appSudRawTextarea')?.value;
+      const target = document.getElementById('appSudMarkdownRendered');
+      if (rawText !== undefined && target) {
+        target.innerHTML = marked.parse(rawText);
+        renderAppMermaidDiagrams();
+      }
+    } else {
+      viewMode.classList.add('hidden');
+      editMode.classList.remove('hidden');
+      if (btnText) btnText.textContent = 'Preview Document';
+    }
+  }
+
+  function toggleAppFramePicker() {
+    const p = document.getElementById('appFramePicker');
+    if (p) p.classList.toggle('hidden');
+  }
+
+  function insertScreenshotToAppSud(imgPath, caption) {
+    const textarea = document.getElementById('appSudRawTextarea');
+    if (!textarea) return;
+    const mdImage = `\n\n![${caption}](${imgPath})\n\n`;
+    const startPos = textarea.selectionStart || 0;
+    const endPos = textarea.selectionEnd || 0;
+    const oldVal = textarea.value;
+    textarea.value = oldVal.substring(0, startPos) + mdImage + oldVal.substring(endPos, oldVal.length);
+    textarea.selectionStart = startPos + mdImage.length;
+    textarea.selectionEnd = startPos + mdImage.length;
+    textarea.focus();
+  }
+
+  function handleSudFormSubmit(form) {
+    const btn = document.getElementById('generateSudSubmitBtn');
+    if (btn) {
+      btn.disabled = true;
+      btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-2"></i> Synthesizing Master SUD with Gemini...';
+      btn.classList.add('opacity-75', 'cursor-wait');
+    }
+  }
+
+  function showImageModal(src, title) {
+    const modal = document.getElementById('imageModal');
+    const img = document.getElementById('imageModalImg');
+    const titleEl = document.getElementById('imageModalTitle');
+    if (modal && img) {
+      img.src = src;
+      if (titleEl) titleEl.textContent = title || 'Architecture Blueprint';
+      modal.classList.remove('hidden');
+    }
+  }
+
+  function closeImageModal() {
+    const modal = document.getElementById('imageModal');
+    if (modal) modal.classList.add('hidden');
+  }
+
+  // Client-side sanitizer for Mermaid diagrams
+  function cleanMermaidLabelClient(text) {
+    if (!text) return '""';
+    let t = text.trim();
+    if ((t.startsWith('"') && t.endsWith('"')) || (t.startsWith("'") && t.endsWith("'"))) {
+      t = t.slice(1, -1).trim();
+    }
+    const clean = t.replace(/"/g, "'");
+    return `"${clean}"`;
+  }
+
+  function sanitizeMermaidClient(code) {
+    if (!code) return '';
+    const lines = code.trim().split('\n');
+    const filtered = lines.filter(l => !l.trim().startsWith('```'));
+    if (!filtered.length) return '';
+
+    // Handle YAML frontmatter (--- ... ---)
+    const frontmatterLines = [];
+    const contentLines = [];
+    let inFm = false;
+
+    for (let i = 0; i < filtered.length; i++) {
+      const trimmed = filtered[i].trim();
+      if (i === 0 && trimmed === '---') {
+        inFm = true;
+        frontmatterLines.push(filtered[i]);
+        continue;
+      }
+      if (inFm) {
+        frontmatterLines.push(filtered[i]);
+        if (trimmed === '---') inFm = false;
+        continue;
+      }
+      contentLines.push(filtered[i]);
+    }
+
+    if (inFm) {
+      contentLines.unshift(...frontmatterLines);
+      frontmatterLines.length = 0;
+    }
+
+    const firstLine = contentLines.find(l => l.trim() && !l.trim().startsWith('%%'))?.trim() || '';
+    const knownHeaders = ["graph", "flowchart", "sequenceDiagram", "classDiagram", "stateDiagram", "stateDiagram-v2", "erDiagram", "gantt", "pie", "gitGraph"];
+    const isGraph = firstLine.startsWith('graph') || firstLine.startsWith('flowchart');
+    const isSequence = firstLine.startsWith('sequenceDiagram');
+
+    if (!knownHeaders.some(h => firstLine.startsWith(h))) {
+      contentLines.unshift('flowchart TD');
+    }
+
+    const sanitized = [];
+    let seenHeader = false;
+
+    for (let line of contentLines) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith('%%')) {
+        sanitized.push(line);
+        continue;
+      }
+      if (knownHeaders.some(h => trimmed.startsWith(h))) {
+        if (seenHeader) continue;
+        seenHeader = true;
+        if (trimmed.startsWith('graph') || trimmed.startsWith('flowchart')) {
+          const parts = trimmed.split(/\s+/);
+          if (parts.length === 1) {
+            sanitized.push(parts[0] + ' TD');
+            continue;
+          }
+        }
+        sanitized.push(line);
+        continue;
+      }
+
+      if (isGraph) {
+        let pl = line;
+        pl = pl.replace(/^(\s*)([A-Za-z0-9_ -]+)(\[|\(|\{\{)(.+)$/, (m, indent, nid, br, rest) => {
+          const cleanId = nid.trim().replace(/[\s\-\.]+/g, '_');
+          return `${indent}${cleanId}${br}${rest}`;
+        });
+
+        // Convert illegal single arrow: A -> B to A --> B
+        pl = pl.replace(/(\s+)->(\s+)/g, '$1-->$2');
+
+        // Multi-bracket shapes
+        pl = pl.replace(/([A-Za-z0-9_]+)\(\(\((.*?)\)\)\)/g, (m, nid, t) => `${nid}((({cleanMermaidLabelClient(t)})))`);
+        pl = pl.replace(/([A-Za-z0-9_]+)\(\((.*?)\)\)/g, (m, nid, t) => `${nid}((${cleanMermaidLabelClient(t)}))`);
+        pl = pl.replace(/([A-Za-z0-9_]+)\(\[(.*?)\]\)/g, (m, nid, t) => `${nid}([${cleanMermaidLabelClient(t)}])`);
+        pl = pl.replace(/([A-Za-z0-9_]+)\[\((.*?)\)\]/g, (m, nid, t) => `${nid}[(${cleanMermaidLabelClient(t)})]`);
+        pl = pl.replace(/([A-Za-z0-9_]+)\[\[(.*?)\]\]/g, (m, nid, t) => `${nid}[[${cleanMermaidLabelClient(t)}]]`);
+        pl = pl.replace(/([A-Za-z0-9_]+)\{\{(.*?)\}\}/g, (m, nid, t) => nid + '{\x7b ' + cleanMermaidLabelClient(t) + ' \x7d}');
+
+        // Rectangle
+        pl = pl.replace(/([A-Za-z0-9_]+)\[(?!\(|\[)([^\]\n]+)\]/g, (m, nid, text) => {
+          return `${nid}[${cleanMermaidLabelClient(text)}]`;
+        });
+
+        // Round
+        pl = pl.replace(/(?<![\(\[])([A-Za-z0-9_]+)\((?!\(|\[)([^\(\)\[\]\n]+)\)/g, (m, nid, text) => {
+          return `${nid}(${cleanMermaidLabelClient(text)})`;
+        });
+
+        // Edge labels
+        pl = pl.replace(/(--+>|==+>|-\.+->|---+)\|([^|\n]+)\|/g, (m, arrow, text) => {
+          return `${arrow}|${cleanMermaidLabelClient(text)}|`;
+        });
+
+        sanitized.push(pl.replace(/;+$/, ''));
+      } else if (isSequence) {
+        let pl = line;
+        const mPart = pl.match(/^(\s*participant\s+)([A-Za-z0-9_]+)(\s+as\s+.+)?$/);
+        if (!mPart && pl.trim().startsWith("participant ")) {
+          const parts = pl.trim().split(/\s+/, 2);
+          if (parts.length >= 2 && !pl.includes(" as ")) {
+            const alias = parts[1].replace(/[^A-Za-z0-9_]/g, '_');
+            pl = `    participant ${alias} as ${cleanMermaidLabelClient(parts[1])}`;
+          }
+        }
+        sanitized.push(pl);
+      } else {
+        sanitized.push(line);
+      }
+    }
+
+    const result = [];
+    if (frontmatterLines.length) result.push(...frontmatterLines);
+    result.push(...sanitized);
+    return result.join('\n');
+  }
+
+  let appMermaidCounter = 0;
+  async function renderAppMermaidDiagrams() {
+    const blocks = document.querySelectorAll('#appSudMarkdownRendered pre code.language-mermaid');
+    for (const block of blocks) {
+      const parent = block.parentElement;
+      const rawCode = block.textContent.trim();
+      const sanitizedCode = sanitizeMermaidClient(rawCode);
+
+      const container = document.createElement('div');
+      container.className = 'mermaid-container my-6 flex justify-center bg-white p-5 rounded-xl border border-slate-200 shadow-sm overflow-x-auto';
+      parent.replaceWith(container);
+
+      const diagramId = 'app-mermaid-' + (++appMermaidCounter) + '-' + Math.floor(Math.random() * 10000);
+      let renderedSvg = null;
+
+      try {
+        if (typeof mermaid.parse === 'function') {
+          await mermaid.parse(sanitizedCode);
+        }
+        const res = await mermaid.render(diagramId, sanitizedCode);
+        const svg = res && res.svg ? res.svg : '';
+        if (!svg || svg.includes('Syntax error') || svg.includes('class="error-icon"') || svg.includes('error-text')) {
+          throw new Error('Mermaid syntax error detected');
+        }
+        renderedSvg = svg;
+      } catch (err) {
+        console.warn("Mermaid render fallback:", err);
+        const strayErr = document.getElementById('d' + diagramId);
+        if (strayErr) strayErr.remove();
+        document.querySelectorAll('svg[id^="dmermaid"]').forEach(el => el.remove());
+      }
+
+      if (renderedSvg) {
+        container.innerHTML = renderedSvg;
+      } else {
+        container.className = 'my-6 rounded-xl border border-slate-200 bg-slate-50 p-4 shadow-sm';
+        container.innerHTML = `
+          <div class="flex items-center justify-between mb-2">
+            <span class="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700">
+              <i class="fa-solid fa-diagram-project text-brand-600"></i>
+              <span>Architecture Blueprint Diagram</span>
+            </span>
+            <span class="text-[11px] text-slate-400 font-mono bg-white px-2 py-0.5 rounded border border-slate-200">Mermaid Definition</span>
+          </div>
+          <pre class="bg-white p-3 rounded-lg border border-slate-200 text-xs font-mono text-slate-700 overflow-x-auto"><code>${sanitizedCode.replace(/</g, '&lt;').replace(/>/g, '&gt;')}</code></pre>
+        `;
+      }
+    }
+  }
+
+  function renderAppMarkdownDocs() {
+    {% if app_sud %}
+    const sudContent = {{ app_sud.content|tojson }};
+    const target = document.getElementById('appSudMarkdownRendered');
+    if (target && !target.dataset.rendered) {
+      target.innerHTML = marked.parse(sudContent);
+      target.dataset.rendered = "true";
+
+      document.querySelectorAll('#appSudMarkdownRendered img').forEach(img => {
+        img.classList.add('rounded-xl', 'border', 'border-slate-200', 'shadow-md', 'max-h-96', 'object-contain', 'my-4', 'cursor-pointer', 'hover:ring-2', 'hover:ring-brand-500', 'transition-all');
+        img.title = "Click to enlarge blueprint screenshot";
+        img.onclick = function() {
+          showImageModal(this.src, this.alt || 'Architecture Blueprint');
+        };
+      });
+
+      renderAppMermaidDiagrams();
+    }
+    {% endif %}
+  }
+
+  function toggleSourceInputs(sourceType) {
+    const fileContainer = document.getElementById('fileUploadContainer');
+    const urlContainer = document.getElementById('urlInputContainer');
+    const urlLabel = document.getElementById('urlInputLabel');
+    const urlInput = document.getElementById('sourceUrlInput');
+    const urlHint = document.getElementById('urlHint');
+
+    if (sourceType === 'manual_upload') {
+      fileContainer.classList.remove('hidden');
+      urlContainer.classList.add('hidden');
+      urlInput.removeAttribute('required');
+    } else {
+      fileContainer.classList.add('hidden');
+      urlContainer.classList.remove('hidden');
+      urlInput.setAttribute('required', 'required');
+
+      if (sourceType === 'gdrive') {
+        urlLabel.textContent = 'Google Drive Share Link *';
+        urlInput.placeholder = 'https://drive.google.com/file/d/.../view';
+        urlHint.textContent = 'Ensure file sharing is set to "Anyone with the link can view".';
+      } else if (sourceType === 'sharepoint') {
+        urlLabel.textContent = 'SharePoint / OneDrive Link *';
+        urlInput.placeholder = 'https://mycompany.sharepoint.com/...';
+        urlHint.textContent = 'SharePoint direct or organization view link.';
+      } else {
+        urlLabel.textContent = 'External Video URL *';
+        urlInput.placeholder = 'https://www.youtube.com/watch?v=... or direct MP4 URL';
+        urlHint.textContent = 'Supports YouTube, Vimeo, Loom, or direct MP4/stream links.';
+      }
+    }
+  }
+
+  document.addEventListener('DOMContentLoaded', () => {
+    const urlParams = new URLSearchParams(window.location.search);
+    const activeTab = urlParams.get('tab') || '{{ active_tab }}' || 'sessions';
+    if (activeTab === 'sud' || activeTab === 'sudTab') {
+      switchAppTab('sudTab');
+    } else {
+      switchAppTab('sessionsTab');
+    }
+  });
+
+  // ==========================================
+  // ENTERPRISE SUD AI COPILOT (Apple Glassmorphism)
+  // ==========================================
+  const appCopilotState = {
+    docId: {{ app_sud.id if app_sud else 'null' }},
+    version: {{ app_sud.version if app_sud else 1 }},
+    proposals: {},
+    proposalCounter: 0,
+    isExpanded: false
+  };
+
+  function openAppCopilotDrawer() {
+    if (!appCopilotState.docId) {
+      showToast('Enterprise SUD has not been synthesized yet.', 'error');
+      return;
+    }
+    const drawer = document.getElementById('appCopilotDrawer');
+    const backdrop = document.getElementById('appCopilotBackdrop');
+    if (drawer && backdrop) {
+      backdrop.classList.remove('hidden');
+      drawer.classList.remove('translate-x-full');
+      setTimeout(() => {
+        document.getElementById('appCopilotInputText')?.focus();
+      }, 300);
+    }
+  }
+
+  function closeAppCopilotDrawer() {
+    const drawer = document.getElementById('appCopilotDrawer');
+    const backdrop = document.getElementById('appCopilotBackdrop');
+    if (drawer && backdrop) {
+      drawer.classList.add('translate-x-full');
+      backdrop.classList.add('hidden');
+    }
+  }
+
+  function toggleExpandAppCopilotDrawer() {
+    const drawer = document.getElementById('appCopilotDrawer');
+    if (!drawer) return;
+    appCopilotState.isExpanded = !appCopilotState.isExpanded;
+    if (appCopilotState.isExpanded) {
+      drawer.classList.remove('sm:w-[580px]', 'md:w-[650px]');
+      drawer.classList.add('sm:w-[820px]', 'md:w-[940px]');
+    } else {
+      drawer.classList.remove('sm:w-[820px]', 'md:w-[940px]');
+      drawer.classList.add('sm:w-[580px]', 'md:w-[650px]');
+    }
+  }
+
+  function appCopilotQuickPrompt(promptText) {
+    const input = document.getElementById('appCopilotInputText');
+    if (input) {
+      input.value = promptText;
+      handleAppCopilotSubmit(new Event('submit'));
+    }
+  }
+
+  function handleAppCopilotKeyDown(e) {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      handleAppCopilotSubmit(e);
+    }
+  }
+
+  async function handleAppCopilotSubmit(e) {
+    if (e && e.preventDefault) e.preventDefault();
+    const input = document.getElementById('appCopilotInputText');
+    const sendBtn = document.getElementById('appCopilotSendBtn');
+    const messagesList = document.getElementById('appCopilotMessagesList');
+    const indicator = document.getElementById('appCopilotThinkingIndicator');
+    const feed = document.getElementById('appCopilotChatFeed');
+
+    if (!input) return;
+    const userMsg = input.value.trim();
+    if (!userMsg) return;
+
+    if (!appCopilotState.docId) {
+      showToast('Enterprise SUD document is not available.', 'error');
+      return;
+    }
+
+    // Append user message bubble to chat
+    const userBubble = document.createElement('div');
+    userBubble.className = 'flex justify-end animate-in fade-in';
+    userBubble.innerHTML = `
+      <div class="max-w-[85%] bg-gradient-to-r from-brand-600 to-indigo-600 text-white rounded-2xl rounded-tr-xs px-4 py-3 shadow-md text-xs leading-relaxed">
+        ${escapeHtml(userMsg)}
+      </div>
+    `;
+    messagesList.appendChild(userBubble);
+    input.value = '';
+
+    // Show thinking indicator
+    if (indicator) indicator.classList.remove('hidden');
+    if (sendBtn) sendBtn.disabled = true;
+    feed.scrollTop = feed.scrollHeight;
+
+    const currentContent = document.getElementById('appSudRawTextarea')?.value || '';
+
+    try {
+      const response = await fetch(`/documents/${appCopilotState.docId}/copilot-chat`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'application/json'
+        },
+        body: JSON.stringify({
+          instruction: userMsg,
+          user_message: userMsg,
+          current_content: currentContent
+        })
+      });
+
+      const data = await response.json().catch(() => ({}));
+      if (indicator) indicator.classList.add('hidden');
+      if (sendBtn) sendBtn.disabled = false;
+
+      if (!response.ok || !data.success) {
+        throw new Error(data.error || data.detail || 'Failed to process Copilot edit request.');
+      }
+
+      const proposalId = 'app_prop_' + (++appCopilotState.proposalCounter);
+      appCopilotState.proposals[proposalId] = {
+        updated_content: data.updated_content,
+        change_summary: data.change_summary
+      };
+
+      const agentBubble = document.createElement('div');
+      agentBubble.className = 'flex items-start space-x-3 animate-in fade-in';
+      const parsedAgentMd = marked.parse(data.agent_response || 'I have drafted the enterprise architecture updates.');
+
+      agentBubble.innerHTML = `
+        <div class="w-8 h-8 rounded-xl bg-gradient-to-tr from-purple-600 to-brand-600 flex items-center justify-center text-white text-xs flex-shrink-0 shadow-xs">
+          <i class="fa-solid fa-wand-magic-sparkles"></i>
+        </div>
+        <div class="bg-slate-900/90 border border-white/10 rounded-2xl rounded-tl-xs p-4 max-w-[90%] text-xs space-y-3 shadow-apple-glass text-slate-200">
+          <div class="prose prose-invert max-w-none text-xs leading-relaxed text-slate-200">
+            ${parsedAgentMd}
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2 pt-1 border-t border-white/10">
+            <span class="text-[10px] uppercase font-bold text-slate-400">Proposed Architecture Change:</span>
+            <span class="px-2.5 py-0.5 rounded-full bg-purple-500/20 text-purple-300 border border-purple-500/30 font-semibold text-[11px]">
+              ${escapeHtml(data.change_summary || 'Enterprise SUD revisions')}
+            </span>
+          </div>
+
+          <!-- Diff Inspection Box (Collapsible) -->
+          <div class="border border-white/10 rounded-xl overflow-hidden bg-slate-950/60">
+            <div class="px-3 py-2 bg-slate-950/80 flex items-center justify-between cursor-pointer" onclick="toggleAppDiffBox('${proposalId}')">
+              <span class="text-[11px] font-semibold text-indigo-300 flex items-center space-x-1.5">
+                <i class="fa-solid fa-code-compare text-brand-400"></i>
+                <span>Inspect Visual Diff</span>
+              </span>
+              <span id="diffArrow-${proposalId}" class="text-[10px] text-slate-400"><i class="fa-solid fa-chevron-down"></i></span>
+            </div>
+            <div id="diffContent-${proposalId}" class="hidden p-2 max-h-60 overflow-y-auto border-t border-white/10">
+              ${data.diff_html || '<p class="text-slate-400 text-[11px] p-2">No textual changes.</p>'}
+            </div>
+          </div>
+
+          <!-- Commit / Apply Action Button -->
+          <div class="pt-1 flex items-center justify-end space-x-2">
+            <button id="applyBtn-${proposalId}" type="button" onclick="applyAppCopilotProposal('${proposalId}')"
+              class="apple-intelligence-border px-4 py-2 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-bold rounded-xl text-xs shadow-md flex items-center space-x-1.5 transition-all hover:scale-105 active:scale-95">
+              <i class="fa-solid fa-circle-check"></i>
+              <span>Apply &amp; Commit Revision</span>
+            </button>
+          </div>
+        </div>
+      `;
+
+      messagesList.appendChild(agentBubble);
+      feed.scrollTop = feed.scrollHeight;
+
+    } catch (err) {
+      console.error('App Copilot request failed:', err);
+      if (indicator) indicator.classList.add('hidden');
+      if (sendBtn) sendBtn.disabled = false;
+
+      const errBubble = document.createElement('div');
+      errBubble.className = 'flex items-start space-x-3 animate-in fade-in';
+      errBubble.innerHTML = `
+        <div class="w-8 h-8 rounded-xl bg-rose-600 flex items-center justify-center text-white text-xs flex-shrink-0">
+          <i class="fa-solid fa-triangle-exclamation"></i>
+        </div>
+        <div class="bg-rose-950/80 border border-rose-800 text-rose-200 rounded-2xl rounded-tl-xs p-3 text-xs max-w-[85%]">
+          <strong>Copilot Error:</strong> ${escapeHtml(err.message || 'Error contacting Copilot.')}
+        </div>
+      `;
+      messagesList.appendChild(errBubble);
+      feed.scrollTop = feed.scrollHeight;
+    }
+  }
+
+  function toggleAppDiffBox(proposalId) {
+    const el = document.getElementById('diffContent-' + proposalId);
+    const arrow = document.getElementById('diffArrow-' + proposalId);
+    if (!el) return;
+    if (el.classList.contains('hidden')) {
+      el.classList.remove('hidden');
+      if (arrow) arrow.innerHTML = '<i class="fa-solid fa-chevron-up"></i>';
+    } else {
+      el.classList.add('hidden');
+      if (arrow) arrow.innerHTML = '<i class="fa-solid fa-chevron-down"></i>';
+    }
+  }
+
+  async function applyAppCopilotProposal(proposalId) {
+    const proposal = appCopilotState.proposals[proposalId];
+    if (!proposal) {
+      showToast('Proposal details not found.', 'error');
+      return;
+    }
+
+    const btn = document.getElementById('applyBtn-' + proposalId);
+    if (btn) {
+      btn.disabled = true;
+      btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> <span>Applying changes...</span>';
+    }
+
+    try {
+      const response = await fetch(`/documents/${appCopilotState.docId}/copilot-apply`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'application/json'
+        },
+        body: JSON.stringify({
+          updated_content: proposal.updated_content,
+          change_summary: proposal.change_summary
+        })
+      });
+
+      const res = await response.json();
+      if (!res.success) {
+        throw new Error(res.error || 'Failed to apply Copilot changes.');
+      }
+
+      appCopilotState.version = res.version;
+
+      const textarea = document.getElementById('appSudRawTextarea');
+      if (textarea) textarea.value = proposal.updated_content;
+
+      const target = document.getElementById('appSudMarkdownRendered');
+      if (target) {
+        target.innerHTML = marked.parse(proposal.updated_content);
+        document.querySelectorAll('#appSudMarkdownRendered img').forEach(img => {
+          img.classList.add('rounded-xl', 'border', 'border-slate-200', 'shadow-md', 'max-h-96', 'object-contain', 'my-4', 'cursor-pointer', 'hover:ring-2', 'hover:ring-brand-500', 'transition-all');
+          img.title = "Click to enlarge blueprint screenshot";
+          img.onclick = function() {
+            showImageModal(this.src, this.alt || 'Architecture Blueprint');
+          };
+        });
+        renderAppMermaidDiagrams();
+      }
+
+      const headerBadge = document.getElementById('appSudHeaderBadge');
+      if (headerBadge) headerBadge.textContent = `Enterprise SUD v${res.version}.0`;
+
+      if (btn) {
+        btn.className = 'px-4 py-2 bg-emerald-950 text-emerald-300 font-bold rounded-xl text-xs border border-emerald-500/50 flex items-center space-x-1.5 cursor-default';
+        btn.innerHTML = `<i class="fa-solid fa-circle-check text-emerald-400"></i> <span>Applied &amp; Committed (v${res.version}.0)</span>`;
+      }
+
+      showToast(`Enterprise SUD successfully updated to v${res.version}.0!`);
+
+    } catch (err) {
+      console.error('Failed to commit revision:', err);
+      showToast(err.message || 'Failed to apply changes', 'error');
+      if (btn) {
+        btn.disabled = false;
+        btn.innerHTML = '<i class="fa-solid fa-circle-check"></i> <span>Retry Apply &amp; Commit</span>';
+      }
+    }
+  }
+
+  function escapeHtml(str) {
+    if (!str) return '';
+    return str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+</script>
+
+{% if app_sud %}
+<!-- Floating Copilot Action Pill for Enterprise SUD -->
+<div class="fixed bottom-6 right-6 z-40">
+  <button onclick="openAppCopilotDrawer()" type="button" class="apple-intelligence-border px-4 py-3 bg-white/95 hover:bg-white text-slate-800 rounded-full shadow-apple-floating flex items-center space-x-2.5 transition-all hover:scale-105 active:scale-95 group">
+    <span class="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse"></span>
+    <i class="fa-solid fa-wand-magic-sparkles text-transparent bg-clip-text bg-gradient-to-r from-purple-500 via-brand-500 to-indigo-500 group-hover:rotate-12 transition-transform"></i>
+    <span class="text-xs font-bold tracking-tight">AI Copilot</span>
+  </button>
+</div>
+
+<!-- Backdrop Overlay -->
+<div id="appCopilotBackdrop" onclick="closeAppCopilotDrawer()" class="hidden fixed inset-0 z-40 bg-slate-900/35 backdrop-blur-xs transition-opacity duration-300"></div>
+
+<!-- Enterprise SUD AI Copilot Drawer (Apple macOS Glassmorphic Slide-Over) -->
+<div id="appCopilotDrawer" class="fixed inset-y-0 right-0 z-50 w-full sm:w-[580px] md:w-[650px] max-w-[96vw] transform translate-x-full transition-transform duration-300 ease-out flex flex-col glass-card-dark shadow-apple-floating border-l border-white/20 text-slate-100">
+  <!-- Header Bar -->
+  <div class="p-4 border-b border-white/10 flex items-center justify-between bg-slate-950/40 backdrop-blur-xl">
+    <div class="flex items-center space-x-3">
+      <div class="w-8 h-8 rounded-xl bg-gradient-to-tr from-purple-500 via-brand-500 to-indigo-500 flex items-center justify-center text-white text-xs shadow-xs">
+        <i class="fa-solid fa-wand-magic-sparkles"></i>
+      </div>
+      <div>
+        <div class="flex items-center space-x-1.5">
+          <span class="text-xs font-bold text-white tracking-tight">Enterprise SUD Copilot</span>
+          <span class="apple-intelligence-badge text-[9px] font-bold px-2 py-0.2 rounded-full uppercase tracking-wider">Gemini Architecture Engine</span>
+        </div>
+        <div class="text-[10px] text-slate-400">Principal Enterprise Architecture Copilot</div>
+      </div>
+    </div>
+
+    <div class="flex items-center space-x-2">
+      <span class="px-2.5 py-1 rounded-full bg-slate-900 text-slate-200 border border-slate-700 text-xs font-mono font-bold">
+        Enterprise SUD v{{ app_sud.version }}.0
+      </span>
+      <button type="button" onclick="toggleExpandAppCopilotDrawer()" class="p-2 text-slate-400 hover:text-white rounded-lg hover:bg-white/10 transition-colors" title="Toggle Full / Compact Width">
+        <i class="fa-solid fa-up-right-and-down-left-from-center text-xs"></i>
+      </button>
+      <button type="button" onclick="closeAppCopilotDrawer()" class="p-2 text-slate-400 hover:text-white rounded-lg hover:bg-white/10 transition-colors" title="Close Copilot">
+        <i class="fa-solid fa-xmark text-sm"></i>
+      </button>
+    </div>
+  </div>
+
+  <!-- Chat Message Stream Feed -->
+  <div id="appCopilotChatFeed" class="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4">
+    <!-- Initial Greeting & Context Box -->
+    <div class="bg-gradient-to-br from-indigo-950/60 to-purple-950/40 p-4 rounded-2xl border border-indigo-500/30 text-xs space-y-3">
+      <div class="flex items-center space-x-2 text-indigo-300 font-bold">
+        <i class="fa-solid fa-sparkles text-brand-400"></i>
+        <span>Application-Level Architecture Copilot Active</span>
+      </div>
+      <p class="text-slate-300 leading-relaxed">
+        I understand the complete cross-session architecture for <strong class="text-white">{{ application.name }}</strong>. Ask me to synthesize multi-tier topologies, insert Mermaid sequence diagrams, add disaster recovery playbooks, or integrate SME guidelines.
+      </p>
+      
+      <!-- Quick Prompt Suggestion Chips -->
+      <div>
+        <div class="text-[10px] uppercase tracking-wider text-indigo-300 font-bold mb-2">Enterprise SUD Actions:</div>
+        <div class="flex flex-wrap gap-1.5">
+          <button type="button" onclick="appCopilotQuickPrompt('Add an end-to-end component dataflow diagram with Mermaid.js')" class="px-2.5 py-1 bg-white/10 hover:bg-white/20 text-slate-200 rounded-lg text-[11px] border border-white/10 transition-colors flex items-center space-x-1">
+            <span>🧩 Add Architecture Flowchart</span>
+          </button>
+          <button type="button" onclick="appCopilotQuickPrompt('Add multi-region disaster recovery, backup schedules, and RPO/RTO metrics')" class="px-2.5 py-1 bg-white/10 hover:bg-white/20 text-slate-200 rounded-lg text-[11px] border border-white/10 transition-colors flex items-center space-x-1">
+            <span>🛡️ Add DR &amp; RPO/RTO Policies</span>
+          </button>
+          <button type="button" onclick="appCopilotQuickPrompt('Add a production incident escalation matrix with SME technical responsibilities')" class="px-2.5 py-1 bg-white/10 hover:bg-white/20 text-slate-200 rounded-lg text-[11px] border border-white/10 transition-colors flex items-center space-x-1">
+            <span>🚨 Add Incident Escalation Matrix</span>
+          </button>
+          <button type="button" onclick="appCopilotQuickPrompt('Incorporate session visual screenshots across modules into the architecture blueprint')" class="px-2.5 py-1 bg-white/10 hover:bg-white/20 text-slate-200 rounded-lg text-[11px] border border-white/10 transition-colors flex items-center space-x-1">
+            <span>📸 Embed Module Blueprints</span>
+          </button>
+          <button type="button" onclick="appCopilotQuickPrompt('Refine enterprise architecture standards and verify compliance requirements')" class="px-2.5 py-1 bg-white/10 hover:bg-white/20 text-slate-200 rounded-lg text-[11px] border border-white/10 transition-colors flex items-center space-x-1">
+            <span>✨ Verify Enterprise Standards</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Messages Container -->
+    <div id="appCopilotMessagesList" class="space-y-4"></div>
+
+    <!-- Live Thinking Pulse indicator -->
+    <div id="appCopilotThinkingIndicator" class="hidden flex items-start space-x-3 animate-in fade-in">
+      <div class="w-8 h-8 rounded-xl bg-gradient-to-tr from-purple-600 to-brand-600 flex items-center justify-center text-white text-xs flex-shrink-0 shadow-xs">
+        <i class="fa-solid fa-spinner fa-spin"></i>
+      </div>
+      <div class="bg-slate-900/90 border border-indigo-500/40 rounded-2xl p-3.5 max-w-[85%] space-y-1.5 shadow-lg">
+        <div class="flex items-center space-x-2 text-xs font-bold text-indigo-300">
+          <span class="w-2 h-2 rounded-full bg-brand-400 animate-ping"></span>
+          <span>Copilot is analyzing architecture context &amp; drafting changes...</span>
+        </div>
+        <div class="text-[11px] text-slate-400">Examining Enterprise SUD content and cross-session knowledge via Gemini API.</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Bottom Frosted Input Bar -->
+  <div class="p-3.5 border-t border-white/10 bg-slate-950/60 backdrop-blur-xl">
+    <form id="appCopilotChatForm" onsubmit="handleAppCopilotSubmit(event)" class="relative flex items-end space-x-2">
+      <div class="flex-1 relative">
+        <textarea id="appCopilotInputText" rows="2" placeholder="Instruct Copilot: e.g. 'Add a disaster recovery sequence diagram' or 'Update Kubernetes ingress architecture'..."
+          onkeydown="handleAppCopilotKeyDown(event)"
+          class="w-full px-4 py-2.5 bg-slate-900/90 border border-slate-700/80 rounded-2xl text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-brand-500 resize-none shadow-inner leading-relaxed"></textarea>
+      </div>
+
+      <button id="appCopilotSendBtn" type="submit" class="w-10 h-10 rounded-2xl bg-gradient-to-tr from-purple-600 via-brand-600 to-indigo-600 hover:from-purple-500 hover:to-brand-500 text-white flex items-center justify-center shadow-apple-glow transition-all hover:scale-105 active:scale-95 flex-shrink-0 disabled:opacity-40 disabled:cursor-not-allowed">
+        <i class="fa-solid fa-arrow-up text-sm"></i>
+      </button>
+    </form>
+    <div class="flex items-center justify-between text-[10px] text-slate-500 mt-2 px-1">
+      <span>Target: <strong class="text-slate-300">Enterprise System Understanding Document (SUD)</strong></span>
+      <span>Press <kbd class="px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700 font-mono">Enter</kbd> to send, <kbd class="px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700 font-mono">Shift+Enter</kbd> for newline</span>
+    </div>
+  </div>
+</div>
+{% endif %}
+{% endblock %}
