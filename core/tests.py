@@ -612,26 +612,26 @@ class LTSSDjangoPlatformTests(TestCase):
 
         course = Course.objects.get(workspace=ws)
 
-        # 4. Step-by-step Course Player walks through Video -> Transcript -> SOP -> TUD -> Assessment
+        # 4. Step-by-step Course Player walks through Unified Lesson -> TUD -> Assessment
         p_resp = l_client.get(f"/courses/{course.id}/")
         self.assertEqual(p_resp.status_code, 200)
-        self.assertContains(p_resp, "Video Lesson")
+        self.assertContains(p_resp, "Video Lessons")
         self.assertContains(p_resp, "Master Transcript")
         self.assertContains(p_resp, "Technical SOP")
-        self.assertContains(p_resp, "Technical Understanding Book (TUD)")
-        self.assertContains(p_resp, "Certification Assessment")
+        self.assertContains(p_resp, "Architecture Book (TUD)")
+        self.assertContains(p_resp, "Certification Exam")
 
-        # Complete step 1 (video) -> moves cleanly to transcript step
+        # Complete step 1 (lesson via alias or canonical step_key)
         step_resp = l_client.post(
             f"/courses/{course.id}/step/complete/",
             {
                 "step_key": f"sess_{sess.id}_video",
-                "next_step": f"sess_{sess.id}_transcript",
+                "next_step": f"sess_{sess.id}_lesson",
             },
         )
         self.assertEqual(step_resp.status_code, 302)
         prog = CourseProgress.objects.get(course=course, user=learner)
-        self.assertIn(f"sess_{sess.id}_video", prog.completed_steps)
+        self.assertIn(f"sess_{sess.id}_lesson", prog.completed_steps)
 
         # 5. Certificate stays locked when assessment fails (< 90%)
         fail_resp = l_client.post(f"/assessments/{assess.id}/", {"q_1": "2"})
@@ -756,7 +756,7 @@ class LTSSDjangoPlatformTests(TestCase):
             session=None,
             doc_type="TUD",
             title="Service Mesh TUD",
-            content="## Zero Trust Ingress\nAll east-west traffic uses SPIFFE identities.",
+            content="## Complete Book Map (Table of Contents)\n- Chapter 1: Intro\n\n## Zero Trust Ingress\nAll east-west traffic uses SPIFFE identities.",
             version=1,
         )
         assess = Assessment.objects.create(
@@ -780,6 +780,7 @@ class LTSSDjangoPlatformTests(TestCase):
         self.assertEqual(mgr_client.post(f"/workspaces/{ws.id}/course/sync/", {"is_published": "true", "push_latest": "true"}).status_code, 302)
         course = Course.objects.get(workspace=ws)
         self.assertTrue(len(course.flashcards_json) >= 1)
+        self.assertFalse(any("Book Map" in c.get("front", "") or "Table of Contents" in c.get("front", "") for c in course.flashcards_json))
         self.assertTrue(len((course.audio_overview_script or {}).get("chapters", [])) >= 2)
         self.assertTrue(len(course.visual_gallery_json) >= 1)
 
@@ -792,7 +793,7 @@ class LTSSDjangoPlatformTests(TestCase):
 
         r_imgs = l_client.get(f"/courses/{course.id}/?step=course_visual_gallery")
         self.assertEqual(r_imgs.status_code, 200)
-        self.assertContains(r_imgs, "Visual Architecture &amp; Screen Gallery")
+        self.assertContains(r_imgs, "Architecture &amp; Keyframe Gallery")
 
         r_cards = l_client.get(f"/courses/{course.id}/?step=course_flashcards")
         self.assertEqual(r_cards.status_code, 200)

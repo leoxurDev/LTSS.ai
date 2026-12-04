@@ -1,35 +1,102 @@
 {% extends "core/base.html" %}
-{% block title %}{{ course.title }} — Course Player — LTSS.ai{% endblock %}
+{% block title %}{{ course.title }} — Learning Theater — LTSS.ai{% endblock %}
+
+{% block extra_head %}
+<style>
+  /* Guaranteed side-by-side modern LMS layout + 3D flashcard styling regardless of browser CSS cache */
+  .lms-workspace-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1.25rem;
+  }
+  @media (min-width: 992px) {
+    .lms-workspace-grid {
+      grid-template-columns: 315px minmax(0, 1fr);
+      align-items: start;
+    }
+    .lms-sidebar-sticky {
+      position: sticky;
+      top: 4.5rem;
+    }
+  }
+  .lms-video-stage {
+    background: #090d16;
+    border-radius: 1rem;
+    overflow: hidden;
+    aspect-ratio: 16 / 9;
+    max-height: 62vh;
+    width: 100%;
+    box-shadow: 0 20px 42px -18px rgba(15, 23, 42, 0.55);
+  }
+  .lms-video-stage video {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    display: block;
+  }
+  .lms-flash-scene {
+    perspective: 1200px;
+    width: 100%;
+  }
+  .lms-flash-card {
+    position: relative;
+    width: 100%;
+    min-height: 260px;
+    transform-style: preserve-3d;
+    transition: transform 0.5s cubic-bezier(0.22, 1, 0.36, 1);
+    cursor: pointer;
+  }
+  .lms-flash-card.is-flipped {
+    transform: rotateY(180deg);
+  }
+  .lms-flash-face {
+    position: absolute;
+    inset: 0;
+    backface-visibility: hidden;
+    -webkit-backface-visibility: hidden;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    padding: 2rem;
+    border-radius: 1.25rem;
+    background: var(--glass-bg-elevated);
+    border: 1px solid var(--glass-border);
+    box-shadow: var(--glass-shadow);
+  }
+  .lms-flash-face.is-back {
+    transform: rotateY(180deg);
+    background: var(--glass-bg-subtle);
+    border-color: var(--accent);
+  }
+</style>
+{% endblock %}
 
 {% block content %}
-<div class="d-grid gap-3 gap-md-4">
-  <!-- Focused Modern Course Header Bar -->
-  <section class="glass-panel">
-    <div class="d-flex flex-column flex-lg-row align-items-start align-items-lg-center justify-content-between gap-3">
-      <div>
+<div class="d-grid gap-3">
+  <!-- Compact Modern Course Top Banner & Mode Switcher -->
+  <section class="glass-panel py-3 px-3 px-md-4">
+    <div class="d-flex flex-column flex-xl-row align-items-start align-items-xl-center justify-content-between gap-3">
+      <div class="min-w-0">
         <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
           <a href="/courses/" class="badge glass-pill text-decoration-none px-2 py-1" style="font-size: 0.72rem;">
-            &larr; All Courses
+            &larr; Courses
           </a>
           <span class="badge glass-pill px-2.5 py-1" style="color: var(--accent); font-size: 0.72rem;">{{ course.domain }}</span>
-          <span class="badge glass-pill px-2.5 py-1 text-muted-adaptive" style="font-size: 0.72rem;">
-            ~{{ course.estimated_minutes }} min total
-          </span>
+          <span class="badge glass-pill px-2 py-1 text-muted-adaptive" style="font-size: 0.72rem;">~{{ course.estimated_minutes }} min</span>
           {% if user_assignment and user_assignment.is_mandatory %}
           <span class="badge {{ assign_status.badge_class }} px-2.5 py-1" style="font-size: 0.72rem;">
-            Mandatory &bull; Due {{ user_assignment.due_at|date:"M d, Y H:i" }}
+            Mandatory &bull; Due {{ user_assignment.due_at|date:"M d, Y" }}
           </span>
           {% endif %}
         </div>
-        <h1 class="fw-bold mb-1" style="font-size: var(--font-title); letter-spacing: -0.02em;">{{ course.title }}</h1>
-        <p class="text-muted-adaptive mb-0 small hide-on-watch">{{ course.description }}</p>
+        <h1 class="fw-bold mb-0" style="font-size: clamp(1.2rem, 1.8vw, 1.55rem); letter-spacing: -0.02em;">{{ course.title }}</h1>
       </div>
 
-      <div class="d-flex flex-wrap align-items-center gap-2 w-100 w-lg-auto justify-content-lg-end">
-        <div class="glass-pill px-3 py-1.5 d-flex align-items-center gap-2.5" style="min-width: 190px;">
+      <div class="d-flex flex-wrap align-items-center gap-2 w-100 w-xl-auto justify-content-xl-end">
+        <div class="glass-pill px-3 py-1.5 d-flex align-items-center gap-2.5" style="min-width: 185px;">
           <div class="flex-grow-1">
             <div class="d-flex justify-content-between" style="font-size: 0.68rem;">
-              <span class="text-muted-adaptive">Progress</span>
+              <span class="text-muted-adaptive">Course Progress</span>
               <span class="fw-bold" style="color: var(--accent);">{{ completed_count }}/{{ modules|length }} ({{ progress_percent }}%)</span>
             </div>
             <div class="progress mt-1" style="height: 5px;">
@@ -39,7 +106,7 @@
         </div>
 
         {% if perms.can_assign_courses %}
-        <button type="button" class="btn btn-sm btn-glass-ghost watch-full-btn d-inline-flex align-items-center gap-1.5"
+        <button type="button" class="btn btn-sm btn-glass-ghost d-inline-flex align-items-center gap-1.5"
                 data-bs-toggle="modal" data-bs-target="#assignCoursePlayerModal">
           <i data-lucide="user-plus" style="width: 14px; height: 14px;"></i>
           <span>Assign</span>
@@ -47,21 +114,67 @@
         {% endif %}
 
         <a href="/courses/{{ course.id }}/certificate/"
-           class="btn btn-sm {% if certificate %}btn-glass-primary{% else %}btn-glass-ghost{% endif %} watch-full-btn d-inline-flex align-items-center gap-1.5">
+           class="btn btn-sm {% if certificate %}btn-glass-primary{% else %}btn-glass-ghost{% endif %} d-inline-flex align-items-center gap-1.5">
           <i data-lucide="award" style="width: 14px; height: 14px;"></i>
-          <span>{% if certificate %}View Certificate{% else %}Certificate Status{% endif %}</span>
+          <span>{% if certificate %}View Certificate{% else %}Certificate{% endif %}</span>
         </a>
       </div>
     </div>
 
+    <!-- Course Studio Navigation Bar (Direct Access to Every Mode) -->
+    <div class="d-flex flex-wrap align-items-center gap-1.5 mt-3 pt-2.5 border-top border-secondary border-opacity-10">
+      {% if studio_links.first_lesson %}
+      <a href="/courses/{{ course.id }}/?step={{ studio_links.first_lesson }}"
+         class="btn btn-sm {% if active_step.kind == 'lesson' or active_step.kind == 'video' %}btn-glass-primary{% else %}btn-glass-ghost{% endif %} py-1 px-2.5 d-inline-flex align-items-center gap-1.5" style="font-size: 0.78rem;">
+        <i data-lucide="play-circle" style="width: 14px; height: 14px;"></i>
+        <span>Video Lessons &amp; SOPs</span>
+      </a>
+      {% endif %}
+      {% if studio_links.tud %}
+      <a href="/courses/{{ course.id }}/?step={{ studio_links.tud }}"
+         class="btn btn-sm {% if active_step.kind == 'tud' %}btn-glass-primary{% else %}btn-glass-ghost{% endif %} py-1 px-2.5 d-inline-flex align-items-center gap-1.5" style="font-size: 0.78rem;">
+        <i data-lucide="book-open" style="width: 14px; height: 14px;"></i>
+        <span>Architecture Book (TUD)</span>
+      </a>
+      {% endif %}
+      {% if studio_links.audio %}
+      <a href="/courses/{{ course.id }}/?step={{ studio_links.audio }}"
+         class="btn btn-sm {% if active_step.kind == 'audio_overview' %}btn-glass-primary{% else %}btn-glass-ghost{% endif %} py-1 px-2.5 d-inline-flex align-items-center gap-1.5" style="font-size: 0.78rem;">
+        <i data-lucide="headphones" style="width: 14px; height: 14px;"></i>
+        <span>Audio Briefing</span>
+      </a>
+      {% endif %}
+      {% if studio_links.flashcards %}
+      <a href="/courses/{{ course.id }}/?step={{ studio_links.flashcards }}"
+         class="btn btn-sm {% if active_step.kind == 'flashcards' %}btn-glass-primary{% else %}btn-glass-ghost{% endif %} py-1 px-2.5 d-inline-flex align-items-center gap-1.5" style="font-size: 0.78rem;">
+        <i data-lucide="layers" style="width: 14px; height: 14px;"></i>
+        <span>Flashcards ({{ flashcards|length }})</span>
+      </a>
+      {% endif %}
+      {% if studio_links.gallery %}
+      <a href="/courses/{{ course.id }}/?step={{ studio_links.gallery }}"
+         class="btn btn-sm {% if active_step.kind == 'images_gallery' %}btn-glass-primary{% else %}btn-glass-ghost{% endif %} py-1 px-2.5 d-inline-flex align-items-center gap-1.5" style="font-size: 0.78rem;">
+        <i data-lucide="images" style="width: 14px; height: 14px;"></i>
+        <span>Visual Gallery</span>
+      </a>
+      {% endif %}
+      {% if studio_links.exam %}
+      <a href="/courses/{{ course.id }}/?step={{ studio_links.exam }}"
+         class="btn btn-sm {% if active_step.kind == 'assessment' %}btn-glass-primary{% else %}btn-glass-ghost{% endif %} py-1 px-2.5 d-inline-flex align-items-center gap-1.5 ms-md-auto" style="font-size: 0.78rem;">
+        <i data-lucide="award" style="width: 14px; height: 14px;"></i>
+        <span>Certification Exam</span>
+      </a>
+      {% endif %}
+    </div>
+
     {% if perms.can_publish_course and pending_updates.has_updates %}
-    <div class="mt-3 p-2.5 px-3 rounded-3 glass-pill border border-warning border-opacity-50 d-flex flex-wrap align-items-center justify-content-between gap-2 small">
+    <div class="mt-2.5 p-2 px-3 rounded-3 glass-pill border border-warning border-opacity-50 d-flex flex-wrap align-items-center justify-content-between gap-2 small">
       <div class="d-flex align-items-center gap-2">
-        <i data-lucide="alert-triangle" class="text-warning flex-shrink-0" style="width: 16px; height: 16px;"></i>
-        <div>
-          <strong>Workspace Artifacts Modified ({{ pending_updates.summary }}):</strong>
+        <i data-lucide="alert-triangle" class="text-warning flex-shrink-0" style="width: 15px; height: 15px;"></i>
+        <span>
+          <strong>Unpublished Workspace Edits ({{ pending_updates.summary }}):</strong>
           <span class="text-muted-adaptive">{{ pending_updates.changes|join:" • " }}.</span>
-        </div>
+        </span>
       </div>
       <form method="post" action="/courses/{{ course.id }}/update-latest/"
             data-ltss-title="Updating Course Snapshot"
@@ -69,7 +182,7 @@
             data-ltss-stages="Capturing latest SOPs &amp; TUD|Refreshing flashcards &amp; audio overview|Publishing snapshot to learners">
         {% csrf_token %}
         <input type="hidden" name="next" value="/courses/{{ course.id }}/">
-        <button type="submit" class="btn btn-sm btn-glass-primary d-inline-flex align-items-center gap-1.5">
+        <button type="submit" class="btn btn-sm btn-glass-primary py-1 px-2.5 d-inline-flex align-items-center gap-1">
           <i data-lucide="refresh-cw" style="width: 13px; height: 13px;"></i>
           <span>Update Course with Latest Data</span>
         </button>
@@ -79,64 +192,63 @@
   </section>
 
   {% if modules and active_step %}
-  <!-- Structured Multi-Section Course Platform Layout -->
-  <div class="theater-split course-split">
-    <!-- Left Structured Curriculum Sections Rail -->
-    <aside class="glass-panel align-self-start">
-      <div class="d-flex align-items-center justify-content-between mb-3 pb-2 border-bottom border-secondary border-opacity-10">
-        <span class="fw-bold small text-uppercase" style="letter-spacing: 0.05em; color: var(--text-muted);">Course Syllabus</span>
-        <span class="badge glass-pill px-2 py-0.5" style="font-size: 0.68rem;">{{ modules|length }} Modules</span>
+  <!-- Side-by-Side Modern Course Theater -->
+  <div class="lms-workspace-grid">
+    <!-- Sticky Left Syllabus Sidebar -->
+    <aside class="glass-panel lms-sidebar-sticky p-3">
+      <div class="d-flex align-items-center justify-content-between mb-2.5 pb-2 border-bottom border-secondary border-opacity-10">
+        <span class="fw-bold text-uppercase" style="font-size: 0.7rem; letter-spacing: 0.06em; color: var(--text-muted);">Course Syllabus</span>
+        <span class="badge glass-pill px-2 py-0.5" style="font-size: 0.66rem;">{{ completed_count }}/{{ modules|length }} Done</span>
       </div>
 
-      <div class="d-flex flex-column gap-2.5" style="max-height: 74vh; overflow-y: auto; overflow-x: hidden;">
+      <div class="d-flex flex-column gap-2" style="max-height: 70vh; overflow-y: auto; overflow-x: hidden;">
         {% for sec in sections %}
-        <details open class="rounded-3 p-2" style="background: var(--glass-bg-subtle); border: 1px solid rgba(148,163,184,0.14);">
-          <summary class="fw-bold small mb-2 cursor-pointer d-flex align-items-center justify-content-between px-1" style="font-size: 0.74rem; color: var(--text-secondary);">
-            <span>{{ sec.title }}</span>
-            <span class="badge glass-pill px-1.5 py-0" style="font-size: 0.64rem;">{{ sec.steps|length }}</span>
-          </summary>
-
-          <div class="d-flex flex-column gap-1.5">
+        <div>
+          <div class="fw-bold text-muted-adaptive px-1 mb-1" style="font-size: 0.68rem; text-transform: uppercase; letter-spacing: 0.04em;">
+            {{ sec.title }}
+          </div>
+          <div class="d-flex flex-column gap-1">
             {% for step in sec.steps %}
             <a href="/courses/{{ course.id }}/?step={{ step.step_key }}"
                class="text-decoration-none p-2 rounded-3 d-flex align-items-start gap-2 transition-all"
-               style="border: 1px solid {% if step.step_key == active_step.step_key %}var(--accent){% else %}transparent{% endif %};
-                      background: {% if step.step_key == active_step.step_key %}var(--accent-soft){% else %}transparent{% endif %};
+               style="border: 1px solid {% if step.step_key == active_step.step_key %}var(--accent){% else %}rgba(148,163,184,0.14){% endif %};
+                      background: {% if step.step_key == active_step.step_key %}var(--accent-soft){% else %}var(--glass-bg-subtle){% endif %};
                       color: var(--text-primary);">
               <span class="d-inline-flex align-items-center justify-content-center rounded-circle flex-shrink-0 mt-0.5 fw-bold"
-                    style="width: 22px; height: 22px; font-size: 0.68rem;
+                    style="width: 21px; height: 21px; font-size: 0.66rem;
                            background: {% if step.completed %}var(--ios-green){% elif step.step_key == active_step.step_key %}var(--accent){% else %}rgba(148,163,184,0.22){% endif %};
                            color: {% if step.completed or step.step_key == active_step.step_key %}#ffffff{% else %}var(--text-primary){% endif %};">
                 {% if step.completed %}&#10003;{% else %}{{ step.index }}{% endif %}
               </span>
               <div class="min-w-0 flex-grow-1">
-                <div class="text-muted-adaptive" style="font-size: 0.65rem; font-weight: 600;">
+                <div class="fw-semibold" style="font-size: 0.8rem; line-height: 1.28; overflow-wrap: anywhere;">{{ step.title }}</div>
+                <div class="text-muted-adaptive mt-0.5" style="font-size: 0.65rem;">
                   {{ step.kind_label }} &bull; ~{{ step.estimated_mins }}m
                 </div>
-                <div class="fw-semibold" style="font-size: 0.8rem; line-height: 1.3; overflow-wrap: anywhere;">{{ step.title }}</div>
               </div>
             </a>
             {% endfor %}
           </div>
-        </details>
+        </div>
         {% endfor %}
       </div>
     </aside>
 
-    <!-- Main Modern Course Learning Stage -->
-    <div class="d-grid gap-3">
-      <section class="glass-panel">
+    <!-- Spacious Right Lesson Theater -->
+    <div class="min-w-0 d-grid gap-3">
+      <section class="glass-panel p-3 p-md-4">
+        <!-- Module Header -->
         <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 pb-3 mb-3 border-bottom border-secondary border-opacity-10">
           <div>
             <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
               <span class="badge glass-pill px-2.5 py-0.5" style="color: var(--accent); font-size: 0.7rem;">
-                Step {{ active_step.index }} of {{ active_step.total }} &bull; {{ active_step.kind_label }}
+                {{ active_step.kind_label }} &bull; Step {{ active_step.index }} of {{ active_step.total }}
               </span>
               {% if active_step.completed %}
               <span class="badge bg-success bg-opacity-75 text-white px-2 py-0.5" style="font-size: 0.68rem;">Completed</span>
               {% endif %}
             </div>
-            <h2 class="fw-bold mb-0" style="font-size: var(--font-subtitle);">{{ active_step.title }}</h2>
+            <h2 class="fw-bold mb-0" style="font-size: clamp(1.1rem, 1.5vw, 1.4rem);">{{ active_step.title }}</h2>
             <div class="small text-muted-adaptive mt-0.5">{{ active_step.subtitle }}</div>
           </div>
 
@@ -154,19 +266,127 @@
           {% endif %}
         </div>
 
-        {% if active_step.kind == 'audio_overview' %}
-        <!-- Interactive Podcast-Style Audio Overview Player -->
-        <div class="d-grid gap-3"
-             x-data="audioOverviewPlayer()">
+        {% if active_step.kind == 'lesson' %}
+        <!-- Unified Modern Lesson Theater: Video + Bit Clips + Companion Tabs (SOP / Transcript / Images) -->
+        <div x-data="{ lessonTab: '{{ initial_lesson_tab }}' }" class="d-grid gap-3">
+          {% if active_step.media_id %}
+          <div class="lms-video-stage">
+            <video id="courseMainVideo" controls preload="metadata" src="/media/db/{{ active_step.media_id }}/"></video>
+          </div>
+          {% elif active_step.source_url %}
+          <div class="glass-pill rounded-4 p-4 text-center">
+            <p class="small text-muted-adaptive mb-2">This lesson plays via external recording link:</p>
+            <a href="{{ active_step.source_url }}" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-glass-primary">
+              Open Source Video &rarr;
+            </a>
+          </div>
+          {% endif %}
+
+          {% if active_step.bit_clips %}
+          <div>
+            <div class="d-flex justify-content-between align-items-center mb-1.5">
+              <span class="fw-bold small">Bite-Sized Micro-Clips (Bit Videos)</span>
+              <span class="text-muted-adaptive" style="font-size: 0.7rem;">Click any concept bite to jump video timeline</span>
+            </div>
+            <div class="d-flex flex-wrap gap-1.5">
+              {% for clip in active_step.bit_clips %}
+              <button type="button" onclick="jumpToVideoBit({{ clip.start_seconds }}, {{ clip.end_seconds }})"
+                      class="btn btn-sm btn-glass-ghost d-inline-flex align-items-center gap-1.5 py-1 px-2.5" style="font-size: 0.74rem;">
+                <span class="font-monospace fw-bold" style="color: var(--accent);">&#9654; {{ clip.timestamp }}</span>
+                <span class="text-truncate" style="max-width: 220px;">{{ clip.title }}</span>
+              </button>
+              {% endfor %}
+            </div>
+          </div>
+          {% endif %}
+
+          <!-- Lesson Companion Tabs (SOP, Master Transcript, Lesson Keyframes) -->
+          <div class="pt-2 border-top border-secondary border-opacity-10">
+            <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+              <div class="ios-segmented-track">
+                {% if active_step.sop_content_snapshot %}
+                <button type="button" @click="lessonTab='sop'; $nextTick(renderLessonMarkdown)"
+                        :class="lessonTab==='sop' || (lessonTab==='video' && !{% if active_step.media_id or active_step.source_url %}true{% else %}false{% endif %}) ? 'is-active' : ''"
+                        class="ios-segmented-tab">
+                  <i data-lucide="clipboard-list" style="width: 14px; height: 14px;"></i>
+                  <span>Technical SOP v{{ active_step.sop_doc_version }}</span>
+                </button>
+                {% endif %}
+                {% if active_step.transcript_content_snapshot %}
+                <button type="button" @click="lessonTab='transcript'; $nextTick(renderLessonMarkdown)"
+                        :class="lessonTab==='transcript' ? 'is-active' : ''"
+                        class="ios-segmented-tab">
+                  <i data-lucide="file-text" style="width: 14px; height: 14px;"></i>
+                  <span>Master Transcript</span>
+                </button>
+                {% endif %}
+                {% if active_step.frames %}
+                <button type="button" @click="lessonTab='frames'"
+                        :class="lessonTab==='frames' ? 'is-active' : ''"
+                        class="ios-segmented-tab">
+                  <i data-lucide="images" style="width: 14px; height: 14px;"></i>
+                  <span>Keyframes ({{ active_step.frames|length }})</span>
+                </button>
+                {% endif %}
+              </div>
+
+              <div class="d-flex flex-wrap gap-1.5">
+                {% if active_step.sop_doc_id %}
+                <a x-show="lessonTab==='sop' || lessonTab==='video'" href="/documents/{{ active_step.sop_doc_id }}/export/pdf/" class="btn btn-sm btn-glass-ghost py-1 px-2.5" style="font-size: 0.74rem;">
+                  Download SOP PDF
+                </a>
+                {% endif %}
+                {% if active_step.transcript_doc_id %}
+                <a x-show="lessonTab==='transcript'" href="/documents/{{ active_step.transcript_doc_id }}/export/pdf/" class="btn btn-sm btn-glass-ghost py-1 px-2.5" style="font-size: 0.74rem;">
+                  Download Transcript PDF
+                </a>
+                {% endif %}
+              </div>
+            </div>
+
+            {% if active_step.sop_content_snapshot %}
+            <div x-show="lessonTab==='sop' || lessonTab==='video'">
+              <textarea id="lessonSopRaw" class="d-none">{{ active_step.sop_content_snapshot }}</textarea>
+              <div id="lessonSopCanvas" class="markdown-body"></div>
+            </div>
+            {% endif %}
+
+            {% if active_step.transcript_content_snapshot %}
+            <div x-show="lessonTab==='transcript'" x-cloak>
+              <textarea id="lessonTransRaw" class="d-none">{{ active_step.transcript_content_snapshot }}</textarea>
+              <div id="lessonTransCanvas" class="markdown-body"></div>
+            </div>
+            {% endif %}
+
+            {% if active_step.frames %}
+            <div x-show="lessonTab==='frames'" x-cloak>
+              <div class="adaptive-grid-cards">
+                {% for fm in active_step.frames %}
+                <div class="glass-panel p-2">
+                  <a href="/media/db/{{ fm.media_id }}/" target="_blank">
+                    <img src="/media/db/{{ fm.media_id }}/" alt="{{ fm.filename }}" class="w-100 rounded-3 mb-1" style="object-fit: cover;">
+                  </a>
+                  <div class="text-end font-monospace text-muted-adaptive" style="font-size: 0.68rem;">{{ fm.timestamp }}</div>
+                </div>
+                {% endfor %}
+              </div>
+            </div>
+            {% endif %}
+          </div>
+        </div>
+
+        {% elif active_step.kind == 'audio_overview' %}
+        <!-- Podcast Audio Overview Player -->
+        <div class="d-grid gap-3" x-data="audioOverviewPlayer()">
           <div class="p-4 rounded-4 border border-secondary border-opacity-15" style="background: var(--glass-bg-subtle);">
             <div class="d-flex flex-wrap align-items-center justify-content-between gap-3 mb-3">
               <div class="d-flex align-items-center gap-3">
-                <button type="button" @click="togglePlay()" class="btn btn-glass-primary rounded-circle d-inline-flex align-items-center justify-content-center" style="width: 50px; height: 50px;">
-                  <i :data-lucide="playing ? 'pause' : 'play'" style="width: 20px; height: 20px;"></i>
+                <button type="button" @click="togglePlay()" class="btn btn-glass-primary rounded-circle d-inline-flex align-items-center justify-content-center" style="width: 52px; height: 52px;">
+                  <i :data-lucide="playing ? 'pause' : 'play'" style="width: 22px; height: 22px;"></i>
                 </button>
                 <div>
                   <div class="small text-muted-adaptive fw-semibold">Executive Podcast Briefing</div>
-                  <div class="fw-bold" style="font-size: 1.05rem;">{{ audio_overview.title|default:course.title }}</div>
+                  <div class="fw-bold" style="font-size: 1.08rem;">{{ audio_overview.title|default:course.title }}</div>
                 </div>
               </div>
 
@@ -211,10 +431,10 @@
         </div>
 
         {% elif active_step.kind == 'images_gallery' %}
-        <!-- Visual Architecture & Engineering Frames Deck -->
+        <!-- Visual Architecture Gallery -->
         <div class="d-grid gap-3">
           <p class="small text-muted-adaptive mb-0">
-            Visual screenshots and system diagrams captured across workspace sessions. Click any image to zoom fullscreen.
+            Visual screenshots and system diagrams captured across workspace sessions. Click any image to view full resolution.
           </p>
           <div class="adaptive-grid-cards">
             {% for img in visual_gallery %}
@@ -230,59 +450,6 @@
             {% endfor %}
           </div>
         </div>
-
-        {% elif active_step.kind == 'video' %}
-          {% if active_step.media_id %}
-          <div class="mb-3">
-            <video id="courseMainVideo" controls preload="metadata" class="w-100 rounded-4 bg-black shadow-sm" style="max-height: 62vh;" src="/media/db/{{ active_step.media_id }}/"></video>
-          </div>
-          {% elif active_step.source_url %}
-          <div class="glass-pill rounded-4 p-4 text-center mb-3">
-            <p class="small text-muted-adaptive mb-2">This lesson is linked to an external recording source.</p>
-            <a href="{{ active_step.source_url }}" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-glass-primary">
-              Open Source Video &rarr;
-            </a>
-          </div>
-          {% endif %}
-
-          {% if active_step.bit_clips %}
-          <div class="pt-3 mb-3 border-top border-secondary border-opacity-10">
-            <div class="d-flex justify-content-between align-items-center mb-2">
-              <h6 class="fw-bold small mb-0">Bite-Sized Micro-Clips (Bit Videos)</h6>
-              <span class="text-muted-adaptive" style="font-size: 0.72rem;">Jump straight to key concepts</span>
-            </div>
-            <div class="row g-2">
-              {% for clip in active_step.bit_clips %}
-              <div class="col-12 col-md-6">
-                <button type="button" onclick="jumpToVideoBit({{ clip.start_seconds }}, {{ clip.end_seconds }})"
-                        class="btn w-100 text-start p-2.5 rounded-3 glass-pill d-flex align-items-start gap-2.5">
-                  <span class="badge glass-pill px-2 py-1 font-monospace flex-shrink-0" style="color: var(--accent); font-size: 0.7rem;">
-                    &#9654; {{ clip.timestamp }}
-                  </span>
-                  <span class="min-w-0">
-                    <strong class="d-block small text-truncate">{{ clip.title }}</strong>
-                    <span class="d-block text-muted-adaptive text-truncate" style="font-size: 0.72rem;">{{ clip.summary }}</span>
-                  </span>
-                </button>
-              </div>
-              {% endfor %}
-            </div>
-          </div>
-          {% endif %}
-
-          {% if active_step.frames %}
-          <div class="pt-3 border-top border-secondary border-opacity-10">
-            <h6 class="fw-bold small mb-2">Key Visual Frames Captured from Lesson</h6>
-            <div class="adaptive-grid-cards">
-              {% for fm in active_step.frames %}
-              <div class="glass-panel p-2">
-                <img src="/media/db/{{ fm.media_id }}/" alt="{{ fm.filename }}" class="w-100 rounded-3 mb-1" style="object-fit: cover;">
-                <div class="text-end font-monospace text-muted-adaptive" style="font-size: 0.68rem;">{{ fm.timestamp }}</div>
-              </div>
-              {% endfor %}
-            </div>
-          </div>
-          {% endif %}
 
         {% elif active_step.kind == 'flashcards' %}
         <!-- 3D Interactive Active Recall Flashcards Studio -->
@@ -302,19 +469,19 @@
             </div>
           </div>
 
-          <div class="ltss-flashcard-scene">
-            <div class="ltss-flashcard-inner" :class="flipped ? 'is-flipped' : ''" @click="flip()">
-              <div class="ltss-flashcard-face">
+          <div class="lms-flash-scene">
+            <div class="lms-flash-card" :class="flipped ? 'is-flipped' : ''" @click="flip()">
+              <div class="lms-flash-face">
                 <div class="d-flex justify-content-between align-items-center mb-3">
                   <span class="badge glass-pill px-2.5 py-1" style="color: var(--accent); font-size: 0.72rem;" x-text="current().topic || 'Concept'"></span>
-                  <span class="text-muted-adaptive" style="font-size: 0.72rem;">Click or press Space to flip</span>
+                  <span class="text-muted-adaptive" style="font-size: 0.72rem;">Click card or press Space to flip</span>
                 </div>
-                <h3 class="fw-bold mb-2 text-center" style="font-size: 1.25rem;" x-text="current().front"></h3>
+                <h3 class="fw-bold mb-2 text-center" style="font-size: clamp(1.08rem, 1.6vw, 1.35rem); line-height: 1.45;" x-text="current().front"></h3>
                 <p x-show="showHint && current().hint" x-text="'Hint: ' + current().hint" class="small text-muted-adaptive text-center mt-2 mb-0"></p>
               </div>
 
-              <div class="ltss-flashcard-face is-back">
-                <div class="d-flex justify-content-between align-items-center mb-2">
+              <div class="lms-flash-face is-back">
+                <div class="d-flex justify-content-between align-items-center mb-3">
                   <span class="badge glass-pill px-2.5 py-1" style="color: var(--ios-green); font-size: 0.72rem;">Verified Answer</span>
                   <span class="text-muted-adaptive" style="font-size: 0.72rem;">Click to flip back</span>
                 </div>
@@ -377,12 +544,12 @@
           </div>
         {% endif %}
 
-        <!-- Step Navigation Footer -->
+        <!-- Step Footer -->
         <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 pt-3 mt-4 border-top border-secondary border-opacity-10">
           <div>
             {% if prev_step %}
             <a href="/courses/{{ course.id }}/?step={{ prev_step.step_key }}" class="btn btn-sm btn-glass-ghost">
-              &larr; Previous Step
+              &larr; Previous Module
             </a>
             {% endif %}
           </div>
@@ -394,12 +561,12 @@
               <input type="hidden" name="step_key" value="{{ active_step.step_key }}">
               <input type="hidden" name="next_step" value="{% if next_step %}{{ next_step.step_key }}{% endif %}">
               <button type="submit" class="btn btn-sm btn-glass-primary watch-full-btn">
-                {% if next_step %}Mark Step Complete &amp; Next &rarr;{% else %}Mark Course Content Complete &#10003;{% endif %}
+                {% if next_step %}Mark Complete &amp; Next &rarr;{% else %}Mark Module Complete &#10003;{% endif %}
               </button>
             </form>
             {% elif next_step %}
             <a href="/courses/{{ course.id }}/?step={{ next_step.step_key }}" class="btn btn-sm btn-glass-ghost">
-              Next Step &rarr;
+              Next Module &rarr;
             </a>
             {% endif %}
           </div>
@@ -471,15 +638,25 @@
 {{ flashcards|json_script:"courseFlashcardsData" }}
 {{ audio_overview|json_script:"courseAudioData" }}
 <script>
-  function renderCourseDocument() {
-    const raw = document.getElementById('courseDocRaw')?.value;
-    const target = document.getElementById('courseRenderedCanvas');
-    if (target && raw && window.renderMarkdownAndMermaid) {
-      window.renderMarkdownAndMermaid(raw, target);
+  function renderLessonMarkdown() {
+    const sopRaw = document.getElementById('lessonSopRaw')?.value;
+    const sopCanvas = document.getElementById('lessonSopCanvas');
+    if (sopCanvas && sopRaw && window.renderMarkdownAndMermaid) {
+      window.renderMarkdownAndMermaid(sopRaw, sopCanvas);
+    }
+    const transRaw = document.getElementById('lessonTransRaw')?.value;
+    const transCanvas = document.getElementById('lessonTransCanvas');
+    if (transCanvas && transRaw && window.renderMarkdownAndMermaid) {
+      window.renderMarkdownAndMermaid(transRaw, transCanvas);
+    }
+    const courseRaw = document.getElementById('courseDocRaw')?.value;
+    const courseCanvas = document.getElementById('courseRenderedCanvas');
+    if (courseCanvas && courseRaw && window.renderMarkdownAndMermaid) {
+      window.renderMarkdownAndMermaid(courseRaw, courseCanvas);
     }
   }
-  document.addEventListener('DOMContentLoaded', renderCourseDocument);
-  document.addEventListener('ltss:theme-changed', renderCourseDocument);
+  document.addEventListener('DOMContentLoaded', renderLessonMarkdown);
+  document.addEventListener('ltss:theme-changed', renderLessonMarkdown);
 
   let _clipEndTimer = null;
   function jumpToVideoBit(startSec, endSec) {
@@ -510,7 +687,7 @@
       parsed = [];
     }
     if (!parsed.length) {
-      parsed = [{ id: 1, topic: 'Course', front: 'No flashcards available yet.', back: 'Update course with latest data.', hint: '' }];
+      parsed = [{ id: 1, topic: 'Course', front: 'No flashcards available yet.', back: 'Click Update Course with Latest Data to build flashcards.', hint: '' }];
     }
     return {
       cards: parsed,

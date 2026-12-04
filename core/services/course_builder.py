@@ -1,4 +1,4 @@
-"""Snapshot builder, micro-learning clips, flashcards, audio overview & pending-update detection."""
+"""Snapshot builder, micro-learning clips, conceptual flashcards, audio overview & pending-update detection."""
 
 import re
 from typing import Any, Dict, List, Optional, Tuple
@@ -9,6 +9,29 @@ from app.config import get_setting
 from app.services.gemini_service import generate_course_study_assets
 from app.services.ingestion_service import format_seconds
 from core.models import Course, Document, Session, Workspace
+
+_NON_CONCEPT_HEADINGS = (
+    "table of contents",
+    "book map",
+    "monograph",
+    "document control",
+    "sign-off",
+    "sign off",
+    "escalation contact",
+    "revision history",
+    "revision log",
+    "knowledge transfer sign",
+    "appendix a",
+    "approval",
+)
+
+
+def _is_conceptual_heading(heading: str) -> bool:
+    """Filter out Table of Contents and document metadata boilerplate when building flashcards."""
+    h = (heading or "").strip().lower()
+    if len(h) < 4:
+        return False
+    return not any(tok in h for tok in _NON_CONCEPT_HEADINGS)
 
 
 def parse_minutes_from_duration(dur_str: str) -> int:
@@ -33,7 +56,6 @@ def _build_session_bit_clips(sess: Session) -> List[Dict[str, Any]]:
         return []
 
     clips: List[Dict[str, Any]] = []
-    # Pick evenly spaced chapter points up to 6 micro-clips
     step_interval = max(1, len(segs) // 6)
     selected_indices = list(range(0, len(segs), step_interval))[:6]
     for pos, i in enumerate(selected_indices):
@@ -59,25 +81,39 @@ def _build_session_bit_clips(sess: Session) -> List[Dict[str, Any]]:
     return clips
 
 
+def _clean_plain_markdown(body: str) -> str:
+    plain = re.sub(r"```[\s\S]*?```", "", body or "")
+    plain = re.sub(r"!\[.*?\]\([^)]+\)", "", plain)
+    plain = re.sub(r"\|.*\|", "", plain)  # drop markdown tables/control grids
+    plain = re.sub(r"[#>*`\[\]]", "", plain)
+    plain = re.sub(r"\s+", " ", plain).strip()
+    return plain
+
+
 def _extract_fallback_flashcards_and_audio(
     workspace: Workspace,
     course_title: str,
     sessions: List[Session],
     tud_doc: Optional[Document],
 ) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
-    """Build deterministic flashcards and multi-chapter audio briefing strictly from real workspace artifacts."""
+    """Build conceptual flashcards (excluding TOC/metadata) and audio briefing strictly from real artifacts."""
     cards: List[Dict[str, Any]] = []
     chapters: List[Dict[str, Any]] = []
+    seen_fronts = set()
 
     def _add_card(topic: str, front: str, back: str, hint: str = ""):
-        if front and back and len(cards) < 12:
+        clean_front = front.strip()[:220]
+        if clean_front.lower() in seen_fronts:
+            return
+        if clean_front and back and len(back.strip()) >= 12 and len(cards) < 12:
+            seen_fronts.add(clean_front.lower())
             cards.append(
                 {
                     "id": len(cards) + 1,
-                    "topic": topic[:60],
-                    "front": front.strip()[:260],
-                    "back": back.strip()[:520],
-                    "hint": hint.strip()[:160],
+                    "topic": topic[:50],
+                    "front": clean_front,
+                    "back": back.strip()[:420],
+                    "hint": hint.strip()[:140],
                 }
             )
 
@@ -90,10 +126,10 @@ def _extract_fallback_flashcards_and_audio(
             stripped = line.strip()
             if stripped.startswith("```"):
                 in_code = not in_code
-            if not in_code and stripped.startswith("## "):
+            if not in_code and (stripped.startswith("## ") or stripped.startswith("### ")):
                 if current_h and buf:
                     sections.append((current_h, "\n".join(buf).strip()))
-                current_h = re.sub(r"^#+\s*", "", stripped).strip()
+                current_h = re.sub(r"^#+\s*(?:\d+(?:\.\d+)*[.:]?\s*)?", "", stripped).strip()
                 buf = []
             else:
                 buf.append(line)
@@ -105,11 +141,11 @@ def _extract_fallback_flashcards_and_audio(
         {
             "timestamp": "00:00",
             "speaker": "Course Host",
-            "heading": f"Welcome to {course_title}",
+            "heading": f"Course Introduction: {course_title}",
             "text": (
-                f"Welcome to the {course_title} learning track for {workspace.domain}. "
-                f"This structured course brings together {len(sessions)} recorded session(s), "
-                f"step-by-step Standard Operating Procedures, architectural diagrams, flashcards, and certification checks."
+                f"Welcome to {course_title} ({workspace.domain}). "
+                f"This structured course brings together {len(sessions)} engineering lesson(s), "
+                f"interactive SOP guides, architecture diagrams, recall flashcards, and certification checks."
             ),
         }
     )
@@ -122,33 +158,45 @@ def _extract_fallback_flashcards_and_audio(
         if not source_doc:
             continue
 
-        sections = _extract_markdown_sections(source_doc.content)
-        summary_points = []
-        for heading, body in sections[:4]:
-            plain = re.sub(r"```[\s\S]*?```", "", body)
-            plain = re.sub(r"!\[.*?\]\([^)]+\)", "", plain)
-            plain = re.sub(r"[#>*`\[\]]", "", plain)
-            plain = re.sub(r"\s+", " ", plain).strip()
-            if plain:
-                summary_points.append(f"{heading}: {plain[:220]}")
+        # 1) Prioritize bold Term: Definition bullets for crisp recall cards
+        for m in re.finditer(r"[-*]\s+\*\*([^*:\n]{3,65})\*\*\s*[:—-]\s*(.+)", source_doc.content):
+            term, definition = m.group(1).strip(), _clean_plain_markdown(m.group(2))
+            if _is_conceptual_heading(term) and len(definition) >= 18:
                 _add_card(
-                    topic=sess.name[:40],
-                    front=f"In '{sess.name}', what are the key operational points for: {heading}?",
-                    back=plain[:360],
-                    hint=f"Review SOP/Transcript section: {heading}",
+                    topic=sess.name[:36],
+                    front=f"What is the role or meaning of '{term}' in {sess.name}?",
+                    back=definition[:340],
+                    hint=f"Covered in {sess.name}",
                 )
 
-        # Also extract CLI / verification code blocks for command recall cards
-        code_matches = re.findall(r"```(?:bash|sh|yaml|json|sql|python)?\n([\s\S]*?)```", source_doc.content)
+        # 2) Extract CLI / code verification cards
+        code_matches = re.findall(r"```(?:bash|sh|python|sql|yaml|json)?\n([\s\S]*?)```", source_doc.content)
         for cm in code_matches[:2]:
             clean_cmd = cm.strip()
             if clean_cmd and not clean_cmd.startswith("flowchart") and not clean_cmd.startswith("graph"):
                 first_line = clean_cmd.splitlines()[0].strip()
                 _add_card(
                     topic="Operational Command",
-                    front=f"Which verified command or snippet is used in '{sess.name}'?",
-                    back=clean_cmd[:320],
+                    front=f"Which verified command or snippet is used during '{sess.name}'?",
+                    back=clean_cmd[:300],
                     hint=f"Starts with: {first_line[:60]}",
+                )
+
+        # 3) Extract real conceptual sections (ignoring metadata & TOC)
+        sections = [
+            (h, b) for h, b in _extract_markdown_sections(source_doc.content)
+            if _is_conceptual_heading(h)
+        ]
+        summary_points = []
+        for heading, body in sections[:4]:
+            plain = _clean_plain_markdown(body)
+            if len(plain) >= 30 and not plain.lower().startswith("chapter 1:"):
+                summary_points.append(f"{heading}: {plain[:200]}")
+                _add_card(
+                    topic=sess.name[:36],
+                    front=f"Explain '{heading}' from {sess.name}",
+                    back=plain[:340],
+                    hint=f"Lesson: {sess.name}",
                 )
 
         if summary_points:
@@ -156,36 +204,36 @@ def _extract_fallback_flashcards_and_audio(
                 {
                     "timestamp": f"{elapsed_mins:02d}:00",
                     "speaker": sess.sme_name or "Engineering SME",
-                    "heading": f"Session Walkthrough: {sess.name}",
+                    "heading": f"Lesson Highlight: {sess.name}",
                     "text": " ".join(summary_points[:2]),
                 }
             )
             elapsed_mins += 2
 
     if tud_doc:
-        tud_sections = _extract_markdown_sections(tud_doc.content)
+        tud_sections = [
+            (h, b) for h, b in _extract_markdown_sections(tud_doc.content)
+            if _is_conceptual_heading(h)
+        ]
         tud_takeaways = []
-        for heading, body in tud_sections[:4]:
-            plain = re.sub(r"```[\s\S]*?```", "", body)
-            plain = re.sub(r"!\[.*?\]\([^)]+\)", "", plain)
-            plain = re.sub(r"[#>*`\[\]]", "", plain)
-            plain = re.sub(r"\s+", " ", plain).strip()
-            if plain:
-                tud_takeaways.append(f"{heading}: {plain[:220]}")
+        for heading, body in tud_sections[:5]:
+            plain = _clean_plain_markdown(body)
+            if len(plain) >= 35 and "chapter 1:" not in plain[:40].lower():
+                tud_takeaways.append(f"{heading}: {plain[:200]}")
                 _add_card(
                     topic="Architecture TUD",
-                    front=f"Architecture Concept — Explain '{heading}' in {workspace.name}",
-                    back=plain[:360],
-                    hint="Covered in the Consolidated Technical Understanding Document (TUD)",
+                    front=f"How does '{heading}' work in {workspace.name}?",
+                    back=plain[:340],
+                    hint="Review the Consolidated Architecture Book (TUD)",
                 )
         chapters.append(
             {
                 "timestamp": f"{elapsed_mins:02d}:00",
                 "speaker": "Principal Architect",
-                "heading": "Consolidated Architecture & TUD Deep Dive",
+                "heading": "End-to-End Architecture & TUD Review",
                 "text": " ".join(tud_takeaways[:2])
                 if tud_takeaways
-                else f"Review the consolidated TUD book for {workspace.name} architecture flows, edge cases, and recovery runbooks.",
+                else f"Review the consolidated TUD book for {workspace.name} architecture flows, edge cases, and recovery procedures.",
             }
         )
         elapsed_mins += 1
@@ -194,10 +242,10 @@ def _extract_fallback_flashcards_and_audio(
         {
             "timestamp": f"{elapsed_mins:02d}:00",
             "speaker": "Course Host",
-            "heading": "Flashcards & Certification Readiness",
+            "heading": "Certification Exam Readiness",
             "text": (
-                f"After finishing the videos and reading the SOPs and TUD book, practice all {max(1, len(cards))} flashcards "
-                "and complete the final certification assessment with a score of 90% or higher to earn your PDF credential."
+                f"Complete every lesson, review the flashcards deck ({max(1, len(cards))} cards), "
+                "and pass the final certification exam at 90% or above to unlock your PDF completion certificate."
             ),
         }
     )
@@ -205,14 +253,14 @@ def _extract_fallback_flashcards_and_audio(
     if not cards:
         _add_card(
             topic=workspace.domain or "Architecture",
-            front=f"What is the primary purpose of {workspace.name}?",
-            back=workspace.description or f"{workspace.name} technical workflows, SOPs, and architecture documentation.",
+            front=f"What core workflow does {workspace.name} cover?",
+            back=workspace.description or f"{workspace.name} operational procedures, architecture guides, and troubleshooting workflows.",
             hint="Course overview",
         )
 
     return cards, {
         "title": f"{course_title} — Audio Briefing",
-        "summary": f"Guided {len(chapters)}-chapter spoken walkthrough of {workspace.name} videos, SOPs, and TUD architecture.",
+        "summary": f"Guided {len(chapters)}-chapter spoken walkthrough of {workspace.name} lessons, SOPs, and architecture.",
         "chapters": chapters,
     }
 
@@ -240,7 +288,7 @@ def build_and_freeze_course_snapshot(
     updated_by=None,
     use_ai_study_assets: bool = True,
 ) -> Course:
-    """Capture an immutable Course snapshot (modules, frozen docs, bit-videos, images, flashcards, audio overview)."""
+    """Capture a unified, modern Coursera-style Course snapshot (Lessons uniting Video+SOP+Transcript + TUD + Study Studio)."""
     workspace = course.workspace
     sessions = list(
         workspace.sessions.prefetch_related(
@@ -254,7 +302,6 @@ def build_and_freeze_course_snapshot(
     )
     assessments = list(workspace.assessments.order_by("created_at", "id"))
 
-    # Generate Flashcards + Audio Overview via Gemini when available, with deterministic grounded fallback
     flashcards: List[Dict[str, Any]] = []
     audio_overview: Dict[str, Any] = {}
     has_api_key = bool((get_setting("gemini_api_key", "") or "").strip())
@@ -279,7 +326,6 @@ def build_and_freeze_course_snapshot(
     if not audio_overview or not audio_overview.get("chapters"):
         audio_overview = fallback_audio
 
-    # Build Visual Image Gallery across all captured DB frames
     visual_gallery: List[Dict[str, Any]] = []
     for sess in sessions:
         for fm in sess.media_assets.filter(asset_kind="frame")[:8]:
@@ -298,49 +344,11 @@ def build_and_freeze_course_snapshot(
     modules: List[Dict[str, Any]] = []
     total_minutes = 0
 
-    # Module 1: Executive Audio Overview (Podcast Walkthrough)
-    if audio_overview.get("chapters"):
-        est = max(4, len(audio_overview["chapters"]) * 2)
-        total_minutes += est
-        audio_media = None
-        for s in sessions:
-            pm = s.primary_media
-            if pm and pm.asset_kind == "audio":
-                audio_media = pm
-                break
-        modules.append(
-            {
-                "section": "1. Course Briefing & Visuals",
-                "step_key": "course_audio_overview",
-                "kind": "audio_overview",
-                "kind_label": "Audio Overview",
-                "icon": "headphones",
-                "title": audio_overview.get("title") or "Executive Audio Overview",
-                "subtitle": f"{len(audio_overview['chapters'])} Spoken Briefing Chapters • Interactive Player",
-                "estimated_mins": est,
-                "audio_media_id": audio_media.id if audio_media else None,
-            }
-        )
-
-    # Module: Visual Architecture Gallery (Images & Frames)
-    if visual_gallery:
-        total_minutes += 5
-        modules.append(
-            {
-                "section": "1. Course Briefing & Visuals",
-                "step_key": "course_visual_gallery",
-                "kind": "images_gallery",
-                "kind_label": "Visual Diagrams & Images",
-                "icon": "images",
-                "title": "Visual Architecture & Screen Gallery",
-                "subtitle": f"{len(visual_gallery)} Captured Engineering Keyframes & Visual References",
-                "estimated_mins": 5,
-            }
-        )
-
-    # Module 2: Video Lessons (with Bit Videos / Concept Chapters) + Transcripts + SOPs
+    # Unified Lesson Modules (each video session combines Video Player + Bit Clips + SOP + Transcript + Frames cleanly!)
     for sess_idx, sess in enumerate(sessions, start=1):
         primary_media = sess.primary_media
+        trans_doc = sess.documents.filter(doc_type="TRANSCRIPT").first()
+        sop_doc = sess.documents.filter(doc_type="SOP").first()
         frames = [
             {
                 "media_id": fm.id,
@@ -351,85 +359,69 @@ def build_and_freeze_course_snapshot(
         ]
         bit_clips = _build_session_bit_clips(sess)
 
+        if not (primary_media or sess.source_url or trans_doc or sop_doc):
+            continue
+
+        vid_mins = parse_minutes_from_duration(sess.duration) if (primary_media or sess.source_url) else 0
+        lesson_mins = max(8, vid_mins + (6 if sop_doc else 0))
+        total_minutes += lesson_mins
+
+        materials = []
         if primary_media or sess.source_url:
-            mins = parse_minutes_from_duration(sess.duration)
-            total_minutes += mins
-            modules.append(
-                {
-                    "section": "2. Video Lessons & Concept Bites",
-                    "step_key": f"sess_{sess.id}_video",
-                    "kind": "video",
-                    "kind_label": "Video Lesson & Bit Clips",
-                    "icon": "play-circle",
-                    "title": f"Lesson {sess_idx}: {sess.name}",
-                    "subtitle": f"SME: {sess.sme_name or 'Engineering SME'} • {sess.duration or f'{mins} min'}"
-                    + (f" • {len(bit_clips)} Micro-Bites" if bit_clips else ""),
-                    "estimated_mins": mins,
-                    "session_id": sess.id,
-                    "session_name": sess.name,
-                    "source_url": sess.source_url or "",
-                    "media_id": primary_media.id if primary_media else None,
-                    "asset_kind": primary_media.asset_kind if primary_media else "video",
-                    "frames": frames,
-                    "bit_clips": bit_clips,
-                }
-            )
-
-        trans_doc = sess.documents.filter(doc_type="TRANSCRIPT").first()
-        if trans_doc:
-            total_minutes += 8
-            modules.append(
-                {
-                    "section": "3. Study Guides, SOPs & TUD Book",
-                    "step_key": f"sess_{sess.id}_transcript",
-                    "kind": "transcript",
-                    "kind_label": "Master Transcript",
-                    "icon": "file-text",
-                    "title": f"Transcript: {sess.name}",
-                    "subtitle": f"Published Snapshot v{trans_doc.version}",
-                    "estimated_mins": 8,
-                    "session_id": sess.id,
-                    "doc_id": trans_doc.id,
-                    "doc_version": trans_doc.version,
-                    "doc_title": trans_doc.title,
-                    "doc_updated_at": trans_doc.updated_at.isoformat(),
-                    "content_snapshot": trans_doc.content,
-                }
-            )
-
-        sop_doc = sess.documents.filter(doc_type="SOP").first()
+            materials.append("Video")
+        if bit_clips:
+            materials.append(f"{len(bit_clips)} Bites")
         if sop_doc:
-            total_minutes += 10
-            modules.append(
-                {
-                    "section": "3. Study Guides, SOPs & TUD Book",
-                    "step_key": f"sess_{sess.id}_sop",
-                    "kind": "sop",
-                    "kind_label": "Technical SOP",
-                    "icon": "clipboard-list",
-                    "title": f"Technical SOP: {sess.name}",
-                    "subtitle": f"Published Standard Operating Procedure v{sop_doc.version}",
-                    "estimated_mins": 10,
-                    "session_id": sess.id,
-                    "doc_id": sop_doc.id,
-                    "doc_version": sop_doc.version,
-                    "doc_title": sop_doc.title,
-                    "doc_updated_at": sop_doc.updated_at.isoformat(),
-                    "content_snapshot": sop_doc.content,
-                }
-            )
+            materials.append(f"SOP v{sop_doc.version}")
+        if trans_doc:
+            materials.append("Transcript")
+        if frames:
+            materials.append(f"{len(frames)} Images")
+
+        modules.append(
+            {
+                "section": "Core Video & SOP Lessons",
+                "step_key": f"sess_{sess.id}_lesson",
+                "alias_keys": [
+                    f"sess_{sess.id}_video",
+                    f"sess_{sess.id}_sop",
+                    f"sess_{sess.id}_transcript",
+                ],
+                "kind": "lesson",
+                "kind_label": f"Module {sess_idx}",
+                "icon": "play-circle",
+                "title": sess.name,
+                "subtitle": " • ".join(materials) if materials else f"SME: {sess.sme_name or 'Engineering SME'}",
+                "sme_name": sess.sme_name or "Engineering SME",
+                "estimated_mins": lesson_mins,
+                "session_id": sess.id,
+                "session_name": sess.name,
+                "source_url": sess.source_url or "",
+                "media_id": primary_media.id if primary_media else None,
+                "asset_kind": primary_media.asset_kind if primary_media else "video",
+                "frames": frames,
+                "bit_clips": bit_clips,
+                "sop_doc_id": sop_doc.id if sop_doc else None,
+                "sop_doc_version": sop_doc.version if sop_doc else None,
+                "sop_doc_title": sop_doc.title if sop_doc else None,
+                "sop_content_snapshot": sop_doc.content if sop_doc else None,
+                "transcript_doc_id": trans_doc.id if trans_doc else None,
+                "transcript_doc_version": trans_doc.version if trans_doc else None,
+                "transcript_content_snapshot": trans_doc.content if trans_doc else None,
+            }
+        )
 
     if tud_doc:
         total_minutes += 15
         modules.append(
             {
-                "section": "3. Study Guides, SOPs & TUD Book",
+                "section": "Architecture Book & Capstone",
                 "step_key": f"ws_tud_{tud_doc.id}",
                 "kind": "tud",
-                "kind_label": "Technical Understanding Book (TUD)",
+                "kind_label": "Architecture Book (TUD)",
                 "icon": "book-open",
-                "title": f"Architecture Book: {workspace.name}",
-                "subtitle": f"Published Consolidated TUD v{tud_doc.version}",
+                "title": f"Technical Understanding Book: {workspace.name}",
+                "subtitle": f"Published Reference Manual v{tud_doc.version}",
                 "estimated_mins": 15,
                 "doc_id": tud_doc.id,
                 "doc_version": tud_doc.version,
@@ -439,35 +431,70 @@ def build_and_freeze_course_snapshot(
             }
         )
 
-    # Module 4: Interactive Flip Flashcards Deck
+    # Study Tools (accessible both via Course Studio Top Bar AND clean Practice Section)
+    if audio_overview.get("chapters"):
+        est = max(4, len(audio_overview["chapters"]) * 2)
+        total_minutes += est
+        audio_media = next(
+            (s.primary_media for s in sessions if s.primary_media and s.primary_media.asset_kind == "audio"),
+            None,
+        )
+        modules.append(
+            {
+                "section": "Study Studio (Audio, Visuals & Flashcards)",
+                "step_key": "course_audio_overview",
+                "kind": "audio_overview",
+                "kind_label": "Audio Overview",
+                "icon": "headphones",
+                "title": "Executive Podcast Audio Overview",
+                "subtitle": f"{len(audio_overview['chapters'])} Spoken Chapters",
+                "estimated_mins": est,
+                "audio_media_id": audio_media.id if audio_media else None,
+            }
+        )
+
+    if visual_gallery:
+        total_minutes += 5
+        modules.append(
+            {
+                "section": "Study Studio (Audio, Visuals & Flashcards)",
+                "step_key": "course_visual_gallery",
+                "kind": "images_gallery",
+                "kind_label": "Visual Gallery",
+                "icon": "images",
+                "title": "Architecture & Keyframe Gallery",
+                "subtitle": f"{len(visual_gallery)} Captured Screenshots",
+                "estimated_mins": 5,
+            }
+        )
+
     if flashcards:
         total_minutes += 6
         modules.append(
             {
-                "section": "4. Interactive Flashcards",
+                "section": "Study Studio (Audio, Visuals & Flashcards)",
                 "step_key": "course_flashcards",
                 "kind": "flashcards",
-                "kind_label": "Interactive Flashcards",
+                "kind_label": "Flashcards Deck",
                 "icon": "layers",
                 "title": f"Active Recall Flashcards ({len(flashcards)} Cards)",
-                "subtitle": "Interactive flip cards covering architecture, CLI commands & troubleshooting",
+                "subtitle": "Interactive 3D concept & command flip cards",
                 "estimated_mins": 6,
             }
         )
 
-    # Module 5: Final Certification Assessments
     for assess in assessments:
         mins = max(10, assess.question_count * 2)
         total_minutes += mins
         modules.append(
             {
-                "section": "5. Certification Exam",
+                "section": "Final Certification Exam",
                 "step_key": f"assess_{assess.id}",
                 "kind": "assessment",
-                "kind_label": "Certification Assessment",
+                "kind_label": "Certification Exam",
                 "icon": "award",
                 "title": assess.title,
-                "subtitle": f"{assess.question_count} Questions • {assess.pass_percentage}% Required to Earn Certificate",
+                "subtitle": f"{assess.question_count} Questions • {assess.pass_percentage}% Pass Threshold",
                 "estimated_mins": mins,
                 "assessment_id": assess.id,
                 "assessment_title": assess.title,
@@ -494,13 +521,103 @@ def build_and_freeze_course_snapshot(
     return course
 
 
+def _normalize_snapshot_to_unified_lessons(snapshot: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Seamlessly upgrade legacy multi-step snapshots into unified Lesson cards while preserving frozen content."""
+    if not snapshot:
+        return []
+    # Already unified if any item has kind == "lesson" or no split sess_*_sop alongside sess_*_video
+    has_legacy_split = any(m.get("kind") in ("video", "transcript", "sop") for m in snapshot)
+    if not has_legacy_split:
+        return snapshot
+
+    lesson_map: Dict[int, Dict[str, Any]] = {}
+    lesson_order: List[int] = []
+    other_mods: List[Dict[str, Any]] = []
+
+    for m in snapshot:
+        k = m.get("kind")
+        sid = m.get("session_id")
+        if k in ("video", "transcript", "sop") and sid:
+            if sid not in lesson_map:
+                lesson_order.append(sid)
+                lesson_map[sid] = {
+                    "section": "Core Video & SOP Lessons",
+                    "step_key": f"sess_{sid}_lesson",
+                    "alias_keys": [f"sess_{sid}_video", f"sess_{sid}_sop", f"sess_{sid}_transcript"],
+                    "kind": "lesson",
+                    "kind_label": f"Module {len(lesson_order)}",
+                    "icon": "play-circle",
+                    "title": m.get("session_name") or re.sub(r"^(?:Lesson \d+:|Transcript:|Technical SOP:)\s*", "", m.get("title", "")).strip(),
+                    "subtitle": "",
+                    "estimated_mins": 0,
+                    "session_id": sid,
+                    "session_name": m.get("session_name") or "",
+                    "source_url": "",
+                    "media_id": None,
+                    "asset_kind": "video",
+                    "frames": [],
+                    "bit_clips": [],
+                    "sop_doc_id": None,
+                    "sop_doc_version": None,
+                    "sop_doc_title": None,
+                    "sop_content_snapshot": None,
+                    "transcript_doc_id": None,
+                    "transcript_doc_version": None,
+                    "transcript_content_snapshot": None,
+                }
+            target = lesson_map[sid]
+            target["estimated_mins"] += int(m.get("estimated_mins") or 8)
+            if k == "video":
+                target["media_id"] = m.get("media_id")
+                target["source_url"] = m.get("source_url") or ""
+                target["asset_kind"] = m.get("asset_kind") or "video"
+                target["frames"] = m.get("frames") or []
+                target["bit_clips"] = m.get("bit_clips") or []
+            elif k == "sop":
+                target["sop_doc_id"] = m.get("doc_id")
+                target["sop_doc_version"] = m.get("doc_version")
+                target["sop_doc_title"] = m.get("doc_title")
+                target["sop_content_snapshot"] = m.get("content_snapshot")
+            elif k == "transcript":
+                target["transcript_doc_id"] = m.get("doc_id")
+                target["transcript_doc_version"] = m.get("doc_version")
+                target["transcript_content_snapshot"] = m.get("content_snapshot")
+        else:
+            other_mods.append(m)
+
+    # Assemble cleanly: Core Lessons -> TUD -> Study Studio -> Assessment
+    unified = [lesson_map[sid] for sid in lesson_order]
+    for lm in unified:
+        mats = []
+        if lm.get("media_id") or lm.get("source_url"):
+            mats.append("Video")
+        if lm.get("bit_clips"):
+            mats.append(f"{len(lm['bit_clips'])} Bites")
+        if lm.get("sop_doc_id"):
+            mats.append(f"SOP v{lm.get('sop_doc_version') or 1}")
+        if lm.get("transcript_doc_id"):
+            mats.append("Transcript")
+        lm["subtitle"] = " • ".join(mats) or "Lesson Module"
+
+    tuds = [m for m in other_mods if m.get("kind") == "tud"]
+    studios = [m for m in other_mods if m.get("kind") in ("audio_overview", "images_gallery", "flashcards")]
+    exams = [m for m in other_mods if m.get("kind") == "assessment"]
+    for t in tuds:
+        t["section"] = "Architecture Book & Capstone"
+    for s in studios:
+        s["section"] = "Study Studio (Audio, Visuals & Flashcards)"
+    for e in exams:
+        e["section"] = "Final Certification Exam"
+    return unified + tuds + studios + exams
+
+
 def hydrate_frozen_course_modules(
     course: Course, user=None
 ) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
     """Read frozen curriculum modules ONLY from Course.curriculum_snapshot (never leaking unpublished Workspace edits)."""
     from core.models import Assessment, AssessmentAttempt, Document, Session
 
-    snapshot = list(course.curriculum_snapshot or [])
+    snapshot = _normalize_snapshot_to_unified_lessons(list(course.curriculum_snapshot or []))
     stats = {
         "videos": 0,
         "transcripts": 0,
@@ -513,11 +630,20 @@ def hydrate_frozen_course_modules(
         "total_minutes": course.estimated_minutes,
     }
 
-    doc_ids = {m["doc_id"] for m in snapshot if m.get("doc_id")}
+    doc_ids = set()
+    sess_ids = set()
+    assess_ids = set()
+    for m in snapshot:
+        for df in ("doc_id", "sop_doc_id", "transcript_doc_id"):
+            if m.get(df):
+                doc_ids.add(m[df])
+        if m.get("session_id"):
+            sess_ids.add(m["session_id"])
+        if m.get("assessment_id"):
+            assess_ids.add(m["assessment_id"])
+
     docs_by_id = {d.id: d for d in Document.objects.filter(id__in=doc_ids)}
-    sess_ids = {m["session_id"] for m in snapshot if m.get("session_id")}
     sessions_by_id = {s.id: s for s in Session.objects.filter(id__in=sess_ids)}
-    assess_ids = {m["assessment_id"] for m in snapshot if m.get("assessment_id")}
     assess_by_id = {a.id: a for a in Assessment.objects.filter(id__in=assess_ids)}
 
     modules: List[Dict[str, Any]] = []
@@ -527,17 +653,24 @@ def hydrate_frozen_course_modules(
         mod["total"] = len(snapshot)
         kind = mod.get("kind")
 
-        if kind == "video":
+        if kind == "lesson":
+            if mod.get("media_id") or mod.get("source_url"):
+                stats["videos"] += 1
+            if mod.get("transcript_doc_id"):
+                stats["transcripts"] += 1
+            if mod.get("sop_doc_id"):
+                stats["sops"] += 1
+            mod["session"] = sessions_by_id.get(mod.get("session_id"))
+        elif kind == "video":
             stats["videos"] += 1
             mod["session"] = sessions_by_id.get(mod.get("session_id"))
-        elif kind == "transcript":
-            stats["transcripts"] += 1
-            mod["document"] = docs_by_id.get(mod.get("doc_id"))
-        elif kind == "sop":
-            stats["sops"] += 1
-            mod["document"] = docs_by_id.get(mod.get("doc_id"))
-        elif kind == "tud":
-            stats["tud"] += 1
+        elif kind in ("transcript", "sop", "tud"):
+            if kind == "tud":
+                stats["tud"] += 1
+            elif kind == "sop":
+                stats["sops"] += 1
+            else:
+                stats["transcripts"] += 1
             mod["document"] = docs_by_id.get(mod.get("doc_id"))
         elif kind == "assessment":
             stats["assessments"] += 1
@@ -565,13 +698,21 @@ def get_course_pending_updates(course: Course) -> Dict[str, Any]:
 
     ws = course.workspace
     snapshot = list(course.curriculum_snapshot or [])
-    snap_docs = {
-        m["doc_id"]: (m.get("doc_version"), m.get("doc_updated_at"), m.get("content_snapshot"))
-        for m in snapshot
-        if m.get("doc_id")
-    }
-    snap_session_ids = {m["session_id"] for m in snapshot if m.get("session_id")}
-    snap_assess_ids = {m["assessment_id"] for m in snapshot if m.get("assessment_id")}
+    snap_docs: Dict[int, Tuple[Any, Any]] = {}
+    snap_session_ids = set()
+    snap_assess_ids = set()
+
+    for m in snapshot:
+        if m.get("session_id"):
+            snap_session_ids.add(m["session_id"])
+        if m.get("assessment_id"):
+            snap_assess_ids.add(m["assessment_id"])
+        if m.get("doc_id"):
+            snap_docs[m["doc_id"]] = (m.get("doc_version"), m.get("content_snapshot"))
+        if m.get("sop_doc_id"):
+            snap_docs[m["sop_doc_id"]] = (m.get("sop_doc_version"), m.get("sop_content_snapshot"))
+        if m.get("transcript_doc_id"):
+            snap_docs[m["transcript_doc_id"]] = (m.get("transcript_doc_version"), m.get("transcript_content_snapshot"))
 
     changes: List[str] = []
 
@@ -581,9 +722,9 @@ def get_course_pending_updates(course: Course) -> Dict[str, Any]:
 
         for doc in sess.documents.filter(doc_type__in=["TRANSCRIPT", "SOP"]):
             if doc.id not in snap_docs:
-                changes.append(f"New {doc.doc_type} published for session '{sess.name}'")
+                changes.append(f"New {doc.doc_type} created for session '{sess.name}'")
             else:
-                ver, _, content_snap = snap_docs[doc.id]
+                ver, content_snap = snap_docs[doc.id]
                 if doc.version != ver or (content_snap is not None and doc.content != content_snap):
                     changes.append(f"{doc.doc_type} updated for '{sess.name}' (v{ver} -> v{doc.version})")
 
@@ -596,7 +737,7 @@ def get_course_pending_updates(course: Course) -> Dict[str, Any]:
         if live_tud.id not in snap_docs:
             changes.append(f"New Workspace TUD v{live_tud.version} created")
         else:
-            ver, _, content_snap = snap_docs[live_tud.id]
+            ver, content_snap = snap_docs[live_tud.id]
             if live_tud.version != ver or (content_snap is not None and live_tud.content != content_snap):
                 changes.append(f"Workspace TUD updated (v{ver} -> v{live_tud.version})")
 

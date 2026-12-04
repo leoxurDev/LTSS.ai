@@ -2355,7 +2355,9 @@ def course_player_view(request, course_id: int):
         prog.save(update_fields=["completed_steps", "updated_at"])
 
     for m in modules:
-        m["completed"] = m["step_key"] in done_set
+        m["completed"] = (m["step_key"] in done_set) or any(
+            ak in done_set for ak in m.get("alias_keys", [])
+        )
 
     sections = []
     sec_map = {}
@@ -2368,9 +2370,14 @@ def course_player_view(request, course_id: int):
         sec_map[sec_title]["steps"].append(m)
 
     requested_key = (request.GET.get("step") or "").strip()
+    requested_tab = (request.GET.get("tab") or "").strip().lower()
     active_idx = 0
     if modules:
-        key_to_idx = {m["step_key"]: i for i, m in enumerate(modules)}
+        key_to_idx = {}
+        for i, m in enumerate(modules):
+            key_to_idx[m["step_key"]] = i
+            for ak in m.get("alias_keys", []):
+                key_to_idx[ak] = i
         if requested_key and requested_key in key_to_idx:
             active_idx = key_to_idx[requested_key]
         elif prog.current_step and prog.current_step in key_to_idx:
@@ -2382,6 +2389,17 @@ def course_player_view(request, course_id: int):
     active_step = modules[active_idx] if modules else None
     prev_step = modules[active_idx - 1] if modules and active_idx > 0 else None
     next_step = modules[active_idx + 1] if modules and active_idx + 1 < len(modules) else None
+
+    initial_lesson_tab = "video"
+    if active_step and active_step.get("kind") == "lesson":
+        if requested_tab in ("video", "sop", "transcript", "frames"):
+            initial_lesson_tab = requested_tab
+        elif requested_key.endswith("_sop"):
+            initial_lesson_tab = "sop"
+        elif requested_key.endswith("_transcript"):
+            initial_lesson_tab = "transcript"
+        elif not active_step.get("media_id") and not active_step.get("source_url"):
+            initial_lesson_tab = "sop" if active_step.get("sop_content_snapshot") else "transcript"
 
     completed_count = sum(1 for m in modules if m["completed"])
     progress_pct = int(round((completed_count / len(modules)) * 100)) if modules else 0
@@ -2405,6 +2423,30 @@ def course_player_view(request, course_id: int):
         else []
     )
 
+    # Filter out legacy TOC/metadata boilerplate flashcards transparently
+    from core.services.course_builder import _is_conceptual_heading, _extract_fallback_flashcards_and_audio
+
+    raw_cards = [
+        c for c in (course.flashcards_json or [])
+        if _is_conceptual_heading(c.get("front", ""))
+    ]
+    if not raw_cards and course.workspace:
+        raw_cards, _ = _extract_fallback_flashcards_and_audio(
+            course.workspace,
+            course.title,
+            list(course.workspace.sessions.all()),
+            course.workspace.documents.filter(doc_type__in=["TUD", "SUD"], session__isnull=True).first(),
+        )
+
+    studio_links = {
+        "first_lesson": next((m["step_key"] for m in modules if m.get("kind") in ("lesson", "video")), None),
+        "tud": next((m["step_key"] for m in modules if m.get("kind") == "tud"), None),
+        "audio": next((m["step_key"] for m in modules if m.get("kind") == "audio_overview"), None),
+        "gallery": next((m["step_key"] for m in modules if m.get("kind") == "images_gallery"), None),
+        "flashcards": next((m["step_key"] for m in modules if m.get("kind") == "flashcards"), None),
+        "exam": next((m["step_key"] for m in modules if m.get("kind") == "assessment"), None),
+    }
+
     return render(
         request,
         "core/course_player.html",
@@ -2417,10 +2459,12 @@ def course_player_view(request, course_id: int):
             "active_step": active_step,
             "prev_step": prev_step,
             "next_step": next_step,
+            "initial_lesson_tab": initial_lesson_tab,
+            "studio_links": studio_links,
             "completed_count": completed_count,
             "progress_percent": progress_pct,
             "certificate": cert,
-            "flashcards": course.flashcards_json or [],
+            "flashcards": raw_cards,
             "audio_overview": course.audio_overview_script or {},
             "visual_gallery": course.visual_gallery_json or [],
             "pending_updates": pending_updates,
@@ -2437,9 +2481,14 @@ def complete_course_step_view(request, course_id: int):
     course = get_object_or_404(Course.objects.select_related("workspace"), id=course_id)
     modules, _ = hydrate_frozen_course_modules(course, user=request.user)
     valid_keys = [m["step_key"] for m in modules]
+    alias_to_canonical = {}
+    for m in modules:
+        alias_to_canonical[m["step_key"]] = m["step_key"]
+        for ak in m.get("alias_keys", []):
+            alias_to_canonical[ak] = m["step_key"]
 
-    step_key = (request.POST.get("step_key") or "").strip()
-    next_key = (request.POST.get("next_step") or "").strip()
+    step_key = alias_to_canonical.get((request.POST.get("step_key") or "").strip(), "")
+    next_key = alias_to_canonical.get((request.POST.get("next_step") or "").strip(), "")
 
     prog, _ = CourseProgress.objects.get_or_create(course=course, user=request.user)
     done_list = list(prog.completed_steps or [])
