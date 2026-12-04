@@ -55,6 +55,7 @@
         {% if perms.can_generate_sop %}
         <form method="post" action="/sessions/{{ session.id }}/generate-sop/" class="d-inline"
               data-ltss-title="Generating Technical SOP"
+              data-ltss-eta="45"
               data-ltss-stages="Reading full video transcript|Structuring Layman-to-Expert steps & code|Building Mermaid workflows & checks|Saving Technical SOP">
           {% csrf_token %}
           <button type="submit" class="btn btn-sm btn-glass-ghost watch-full-btn d-inline-flex align-items-center gap-1.5">
@@ -84,12 +85,15 @@
 
     <!-- Live Ingestion / Extraction Monitor -->
     <div id="progressBox" class="mt-3 p-3 rounded-3 glass-pill border-0 {% if session.status != 'processing' and session.status != 'uploading' %}d-none{% endif %}">
-      <div class="d-flex justify-content-between small fw-semibold mb-1">
+      <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 small fw-semibold mb-1.5">
         <span id="progStage">Processing...</span>
-        <span id="progPct">0%</span>
+        <div class="d-flex align-items-center gap-2">
+          <span id="progEta" class="badge glass-pill px-2 py-0.5 text-muted-adaptive" style="font-size: 0.7rem; font-variant-numeric: tabular-nums;">Est. ~48s</span>
+          <span id="progPct" style="font-variant-numeric: tabular-nums;">0%</span>
+        </div>
       </div>
       <div class="progress" style="height: 6px;">
-        <div id="progBar" class="progress-bar bg-primary" style="width: 10%;"></div>
+        <div id="progBar" class="progress-bar bg-primary" style="width: 10%; transition: width 0.5s ease;"></div>
       </div>
       <div id="progDetails" class="text-muted-adaptive mt-1" style="font-size: 0.74rem;">Preparing compressed DB media...</div>
     </div>
@@ -152,6 +156,7 @@
             {% if perms.can_process_ai %}
             <form method="post" action="/sessions/{{ session.id }}/refine-transcript/" class="d-inline"
                   data-ltss-title="Refining Master Transcript"
+                  data-ltss-eta="40"
                   data-ltss-stages="Reviewing transcript timeline|Formatting chapters, code & plain-English notes|Aligning verified video frames|Saving transcript revision">
               {% csrf_token %}
               <button type="submit" class="btn btn-sm btn-glass-ghost" title="Upgrade transcript prose & technical chapters via AI">
@@ -162,6 +167,7 @@
             {% if perms.can_generate_sop %}
             <form method="post" action="/sessions/{{ session.id }}/generate-sop/" class="d-inline"
                   data-ltss-title="Generating Technical SOP"
+                  data-ltss-eta="45"
                   data-ltss-stages="Reading full video transcript|Structuring Layman-to-Expert steps & code|Building Mermaid workflows & checks|Saving Technical SOP">
               {% csrf_token %}
               <button type="submit" class="btn btn-sm btn-glass-primary">Generate Technical SOP from Transcript</button>
@@ -222,13 +228,7 @@
         {% endif %}
         {% else %}
         <div class="text-center py-4">
-          <p class="text-muted-adaptive mb-3">No transcript generated yet. Upload video media and run AI extraction.</p>
-          {% if perms.can_create_session %}
-          <form method="post" action="/sessions/{{ session.id }}/generate-demo/">
-            {% csrf_token %}
-            <button type="submit" class="btn btn-sm btn-glass-ghost">Populate Sample Architecture Data</button>
-          </form>
-          {% endif %}
+          <p class="text-muted-adaptive mb-0">No transcript generated yet. Upload video media and click <strong>Extract Transcript</strong> above to generate a complete timestamped technical transcript.</p>
         </div>
         {% endif %}
       </section>
@@ -246,6 +246,7 @@
             {% if perms.can_generate_sop %}
             <form method="post" action="/sessions/{{ session.id }}/enrich-sop/" class="d-inline"
                   data-ltss-title="Enriching Technical SOP"
+                  data-ltss-eta="45"
                   data-ltss-stages="Scanning full session transcript|Deepening plain-English & expert details|Building troubleshooting decision matrix|Saving enriched SOP">
               {% csrf_token %}
               <button type="submit" class="btn btn-sm btn-glass-ghost" title="Deepen with CLI commands, assertions, error matrix & rollback runbook">
@@ -399,7 +400,10 @@
         <h5 class="modal-title fw-bold">Upload / Replace Video (DB Compressed)</h5>
         <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
       </div>
-      <form method="post" action="/sessions/{{ session.id }}/upload-media/" enctype="multipart/form-data">
+      <form method="post" action="/sessions/{{ session.id }}/upload-media/" enctype="multipart/form-data"
+            data-ltss-title="Compressing &amp; Storing Media"
+            data-ltss-eta="35"
+            data-ltss-stages="Uploading or fetching source video|Compressing H.264 stream into SQLite DB|Updating session storage metrics">
         {% csrf_token %}
         <div class="modal-body d-grid gap-3" x-data="{ src: 'manual_upload' }">
           <div>
@@ -485,6 +489,13 @@
   document.addEventListener('DOMContentLoaded', renderSessionDocs);
   document.addEventListener('ltss:theme-changed', renderSessionDocs);
 
+  function _fmtProgTime(secs) {
+    const s = Math.max(0, Math.round(Number(secs) || 0));
+    const m = Math.floor(s / 60);
+    const r = s % 60;
+    return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
+  }
+
   function pollSessionProgress(sessionId) {
     const box = document.getElementById('progressBox');
     if (box) box.classList.remove('d-none');
@@ -496,6 +507,20 @@
         document.getElementById('progPct').textContent = (p.percent || 0) + '%';
         document.getElementById('progBar').style.width = (p.percent || 0) + '%';
         document.getElementById('progDetails').textContent = p.details || p.error || '';
+        const etaEl = document.getElementById('progEta');
+        if (etaEl) {
+          const el = p.elapsed_seconds || 0;
+          const rem = p.estimated_remaining_seconds;
+          const estTot = p.estimated_total_seconds || 48;
+          if (p.status === 'completed') {
+            etaEl.textContent = `Completed in ${_fmtProgTime(el)}`;
+          } else if (rem !== undefined && rem > 0) {
+            const remStr = window.formatDurationShort ? window.formatDurationShort(rem) : `~${rem}s`;
+            etaEl.textContent = `Elapsed ${_fmtProgTime(el)} • Est. ${remStr} left (of ~${Math.ceil(estTot)}s)`;
+          } else {
+            etaEl.textContent = `Elapsed ${_fmtProgTime(el)} • Finalizing transcript...`;
+          }
+        }
         if (p.status === 'completed') {
           clearInterval(timer);
           window.location.reload();
@@ -509,6 +534,8 @@
   async function startSessionAi(sessionId) {
     const box = document.getElementById('progressBox');
     box.classList.remove('d-none');
+    const etaEl = document.getElementById('progEta');
+    if (etaEl) etaEl.textContent = 'Starting AI extraction • Estimating duration...';
     const resp = await fetch(`/sessions/${sessionId}/process/`, {
       method: 'POST',
       headers: { 'X-CSRFToken': getCookie('csrftoken') }

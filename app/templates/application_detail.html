@@ -103,17 +103,6 @@
         <h2 class="text-base font-bold text-slate-900">Workspace Video Sessions</h2>
         <p class="text-xs text-slate-500">Upload videos via file, Google Drive, SharePoint, or URL to generate technical transcripts and SOPs.</p>
       </div>
-
-      {% if not perms or perms.can_create_session %}
-      <div class="flex items-center space-x-2">
-        <form action="/applications/{{ application.id }}/sessions/demo" method="POST">
-          <button type="submit" class="px-3.5 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-semibold rounded-lg border border-indigo-200 transition-colors flex items-center space-x-1.5">
-            <i class="fa-solid fa-wand-magic-sparkles text-indigo-500"></i>
-            <span>Add Demo Session</span>
-          </button>
-        </form>
-      </div>
-      {% endif %}
     </div>
 
     {% if application.sessions|length == 0 %}
@@ -127,11 +116,6 @@
       </p>
       {% if not perms or perms.can_create_session %}
       <div class="flex items-center justify-center space-x-3">
-        <form action="/applications/{{ application.id }}/sessions/demo" method="POST">
-          <button type="submit" class="px-4 py-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-semibold rounded-xl border border-indigo-200">
-            <i class="fa-solid fa-wand-magic-sparkles mr-1.5"></i> Try With Demo Session
-          </button>
-        </form>
         <button onclick="document.getElementById('newSessionModal').classList.remove('hidden')"
           class="px-4 py-2 bg-brand-600 hover:bg-brand-700 text-white text-xs font-semibold rounded-xl">
           <i class="fa-solid fa-plus mr-1.5"></i> Upload First Video Session

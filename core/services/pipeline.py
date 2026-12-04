@@ -48,6 +48,16 @@ def _probe_video_duration_seconds(video_path: str, existing_duration: str = "") 
     return 0.0
 
 
+def _estimate_total_pipeline_seconds(dur_sec: float = 0.0, needs_download: bool = False) -> int:
+    """Estimate realistic end-to-end transcript extraction & refinement duration."""
+    base = 22 if needs_download else 12
+    if dur_sec and dur_sec > 0:
+        ai_work = int(20 + (float(dur_sec) * 0.24))
+    else:
+        ai_work = 36
+    return max(30, min(900, base + ai_work))
+
+
 def set_processing_progress(
     session_id: int,
     stage: int,
@@ -55,10 +65,22 @@ def set_processing_progress(
     details: str,
     percent: int,
     error: Optional[str] = None,
+    estimated_total_seconds: Optional[int] = None,
 ):
     now = time.time()
     existing = PROCESSING_PROGRESS.get(session_id, {})
     start = existing.get("start_time", now)
+    elapsed = max(0, int(now - start))
+    eta_total = int(
+        estimated_total_seconds
+        or existing.get("estimated_total_seconds")
+        or 48
+    )
+    eta_total = max(25, eta_total)
+    if error or percent >= 100:
+        rem = 0
+    else:
+        rem = max(0, eta_total - elapsed)
     PROCESSING_PROGRESS[session_id] = {
         "status": "error" if error else ("completed" if percent >= 100 else "processing"),
         "stage": stage,
@@ -66,7 +88,9 @@ def set_processing_progress(
         "details": details,
         "percent": percent,
         "start_time": start,
-        "elapsed_seconds": int(now - start),
+        "elapsed_seconds": elapsed,
+        "estimated_total_seconds": eta_total,
+        "estimated_remaining_seconds": rem,
         "error": error,
     }
 
@@ -112,12 +136,17 @@ def execute_ai_pipeline(session_id: int):
         return
 
     try:
+        known_dur = _probe_video_duration_seconds("", sess.duration or "")
+        init_eta = _estimate_total_pipeline_seconds(
+            known_dur, needs_download=not sess.has_video_blob
+        )
         set_processing_progress(
             session_id,
             1,
             "Compressed Media Prep",
             "Loading compressed video blob from database...",
             8,
+            estimated_total_seconds=init_eta,
         )
 
         if not sess.has_video_blob:
@@ -171,6 +200,7 @@ def execute_ai_pipeline(session_id: int):
                 "Visual Frame Extraction",
                 f"Stored {len(frames)} compressed keyframes in DB.",
                 30,
+                estimated_total_seconds=_estimate_total_pipeline_seconds(dur_sec, False),
             )
 
             set_processing_progress(

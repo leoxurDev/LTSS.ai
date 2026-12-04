@@ -7,6 +7,9 @@ from core.models import (
     Assessment,
     AssessmentAttempt,
     CompressedMedia,
+    Course,
+    CourseCertificate,
+    CourseProgress,
     Document,
     Revision,
     Session,
@@ -181,3 +184,24 @@ class WorkspaceChatMessageAdmin(admin.ModelAdmin):
     list_display = ("id", "thread", "role", "model_used", "created_at")
     list_filter = ("role",)
     search_fields = ("content", "thread__title")
+
+
+@admin.register(Course)
+class CourseAdmin(admin.ModelAdmin):
+    list_display = ("id", "title", "workspace", "domain", "estimated_minutes", "is_published", "updated_at")
+    list_filter = ("is_published", "domain")
+    search_fields = ("title", "description", "workspace__name")
+
+
+@admin.register(CourseProgress)
+class CourseProgressAdmin(admin.ModelAdmin):
+    list_display = ("id", "user", "course", "current_step", "updated_at")
+    list_filter = ("course",)
+    search_fields = ("user__username", "course__title")
+
+
+@admin.register(CourseCertificate)
+class CourseCertificateAdmin(admin.ModelAdmin):
+    list_display = ("certificate_code", "user", "course", "score_percent", "issued_at")
+    list_filter = ("course",)
+    search_fields = ("certificate_code", "user__username", "course__title")

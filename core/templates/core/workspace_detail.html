@@ -60,6 +60,19 @@
           <i data-lucide="message-square" style="width: 14px; height: 14px;"></i>
           <span>Ask Workspace AI</span>
         </button>
+        {% if workspace_course %}
+        <a href="/courses/{{ workspace_course.id }}/" class="btn btn-glass-ghost watch-full-btn btn-sm d-inline-flex align-items-center gap-1.5">
+          <i data-lucide="graduation-cap" style="width: 14px; height: 14px;"></i>
+          <span>Open Course</span>
+        </a>
+        {% endif %}
+        {% if perms.can_publish_course %}
+        <button type="button" class="btn btn-glass-ghost watch-full-btn btn-sm d-inline-flex align-items-center gap-1.5"
+                data-bs-toggle="modal" data-bs-target="#syncCourseModal">
+          <i data-lucide="book-marked" style="width: 14px; height: 14px;"></i>
+          <span>{% if workspace_course %}Course Settings{% else %}Publish as Course{% endif %}</span>
+        </button>
+        {% endif %}
       </div>
     </div>
 
@@ -196,14 +209,10 @@
     </div>
     {% else %}
     <div class="glass-panel text-center py-4">
-      <p class="text-muted-adaptive mb-3">No sessions in this workspace yet. Upload a video recording to store it compressed in the DB.</p>
+      <p class="text-muted-adaptive mb-3">No sessions in this workspace yet. Upload a video recording or provide a link to store it compressed in the DB.</p>
       {% if perms.can_create_session %}
       <div class="d-flex flex-wrap justify-content-center gap-2">
         <button type="button" class="btn btn-glass-primary btn-sm" data-bs-toggle="modal" data-bs-target="#newSessionModal">+ Upload Session Video</button>
-        <form method="post" action="/workspaces/{{ workspace.id }}/sessions/demo/">
-          {% csrf_token %}
-          <button type="submit" class="btn btn-glass-ghost btn-sm">Create Sample Architecture Session</button>
-        </form>
       </div>
       {% endif %}
     </div>
@@ -405,6 +414,7 @@
       </div>
       <form method="post" action="/workspaces/{{ workspace.id }}/assessments/generate/"
             data-ltss-title="Generating Assessment"
+            data-ltss-eta="35"
             data-ltss-stages="Reading TUD, SOPs & transcripts|Creating MCQ, Multi-Select, Matching & Case Studies|Building SME Answer Key (90% pass)|Saving assessment">
         {% csrf_token %}
         <div class="modal-body d-grid gap-3">
@@ -456,6 +466,7 @@
       </div>
       <form method="post" action="/workspaces/{{ workspace.id }}/sessions/create/" enctype="multipart/form-data"
             data-ltss-title="Creating Session &amp; Compressing Media"
+            data-ltss-eta="35"
             data-ltss-stages="Receiving video upload or remote link|Compressing media into SQLite|Initializing AI session workspace">
         {% csrf_token %}
         <div class="modal-body d-grid gap-3" x-data="{ src: 'manual_upload' }">
@@ -513,6 +524,8 @@
       </div>
       <form method="post" action="/workspaces/{{ workspace.id }}/generate-tud/"
             data-ltss-title="Synthesizing Workspace TUD"
+            data-ltss-eta="65"
+            data-ltss-eta-per-session="35"
             data-ltss-stages="Consolidating filtered sessions & SOPs|Authoring Part I (Foundations & Book Map)|Authoring Part II (Deep Integration & Labs)|Rendering diagrams & saving TUD">
         {% csrf_token %}
         <div class="modal-body d-grid gap-3">
@@ -589,6 +602,52 @@
         <div class="modal-footer border-top border-secondary border-opacity-10">
           <button type="button" class="btn btn-glass-ghost btn-sm" data-bs-dismiss="modal">Cancel</button>
           <button type="submit" class="btn btn-glass-primary btn-sm">Send Approval Email</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+{% endif %}
+
+{% if perms.can_publish_course %}
+<!-- Publish / Configure Workspace Course Modal -->
+<div class="modal fade" id="syncCourseModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content glass-modal">
+      <div class="modal-header border-bottom border-secondary border-opacity-10">
+        <h5 class="modal-title fw-bold">Learner Course Academy Settings</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <form method="post" action="/workspaces/{{ workspace.id }}/course/sync/">
+        {% csrf_token %}
+        <input type="hidden" name="next" value="/workspaces/{{ workspace.id }}/">
+        <div class="modal-body d-grid gap-3">
+          <p class="small text-muted-adaptive mb-0">
+            Packages all uploaded Videos, Master Transcripts, Technical SOPs, the Workspace TUD book, and Certification Assessments into a step-by-step course with a verifiable PDF certificate.
+          </p>
+          <div>
+            <label class="form-label small fw-semibold">Course Title</label>
+            <input type="text" name="title" required value="{% if workspace_course %}{{ workspace_course.title }}{% else %}{{ workspace.name }} — Mastery Course{% endif %}" class="form-control glass-input">
+          </div>
+          <div>
+            <label class="form-label small fw-semibold">Domain / Category</label>
+            <input type="text" name="domain" value="{% if workspace_course %}{{ workspace_course.domain }}{% else %}{{ workspace.domain }}{% endif %}" class="form-control glass-input">
+          </div>
+          <div>
+            <label class="form-label small fw-semibold">Course Overview</label>
+            <textarea name="description" rows="2" class="form-control glass-input">{% if workspace_course %}{{ workspace_course.description }}{% else %}{{ workspace.description }}{% endif %}</textarea>
+          </div>
+          <div>
+            <label class="form-label small fw-semibold">Learner Visibility</label>
+            <select name="is_published" class="form-select glass-input">
+              <option value="true" {% if not workspace_course or workspace_course.is_published %}selected{% endif %}>Published (Visible to Learner Portal)</option>
+              <option value="false" {% if workspace_course and not workspace_course.is_published %}selected{% endif %}>Draft (Hidden from Learners)</option>
+            </select>
+          </div>
+        </div>
+        <div class="modal-footer border-top border-secondary border-opacity-10">
+          <button type="button" class="btn btn-glass-ghost btn-sm" data-bs-dismiss="modal">Cancel</button>
+          <button type="submit" class="btn btn-glass-primary btn-sm">Sync &amp; Save Course</button>
         </div>
       </form>
     </div>

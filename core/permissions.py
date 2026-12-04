@@ -7,6 +7,7 @@ ROLE_LABELS = {
     "lead": "Tech Lead",
     "sre": "SRE",
     "sme": "SME",
+    "learner": "Learner (Course Portal)",
     "readonly": "Read-Only User",
 }
 
@@ -29,7 +30,11 @@ def get_user_permissions(user) -> dict:
         "role": role,
         "role_label": ROLE_LABELS.get(role, role.title()),
         "is_superuser": is_super,
+        "is_learner": role == "learner",
         "is_readonly": role == "readonly",
+        "can_access_workspaces": role != "learner",
+        "can_access_courses": bool(user and getattr(user, "is_authenticated", False)),
+        "can_publish_course": role in {"admin", "lead", "sre", "sme"},
         "can_create_workspace": role in {"admin", "lead"},
         "can_create_session": role in {"admin", "lead", "sre"},
         "can_upload_video": role in {"admin", "lead", "sre"},

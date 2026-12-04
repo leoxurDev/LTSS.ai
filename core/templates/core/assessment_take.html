@@ -7,9 +7,20 @@
     <div class="d-flex flex-column flex-md-row align-items-start align-items-md-center justify-content-between gap-2">
       <div>
         <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
+          {% if perms.can_access_workspaces %}
           <a href="/workspaces/{{ workspace.id }}/?tab=assessments" class="badge glass-pill text-decoration-none px-2 py-1" style="font-size: 0.72rem;">
             &larr; {{ workspace.name }}
           </a>
+          {% endif %}
+          {% if course %}
+          <a href="/courses/{{ course.id }}/" class="badge glass-pill text-decoration-none px-2 py-1" style="font-size: 0.72rem; color: var(--accent);">
+            {% if not perms.can_access_workspaces %}&larr; {% endif %}Back to Course: {{ course.title }}
+          </a>
+          {% elif perms.is_learner %}
+          <a href="/courses/" class="badge glass-pill text-decoration-none px-2 py-1" style="font-size: 0.72rem;">
+            &larr; My Courses
+          </a>
+          {% endif %}
           <span class="badge glass-pill px-2.5 py-1 text-danger fw-bold" style="font-size: 0.72rem;">
             Required to Pass: {{ assessment.pass_percentage }}%
           </span>
@@ -43,6 +54,12 @@
             Scored {{ latest_attempt.correct_count }} out of {{ latest_attempt.total_count }} questions correctly &bull; Submitted {{ latest_attempt.submitted_at }}
           </div>
         </div>
+        {% if latest_attempt.passed and earned_certificate %}
+        <a href="/courses/{{ earned_certificate.course_id }}/certificate/" class="btn btn-sm btn-glass-primary watch-full-btn d-inline-flex align-items-center gap-1.5">
+          <i data-lucide="award" style="width: 15px; height: 15px;"></i>
+          <span>Claim Certificate ({{ earned_certificate.certificate_code }})</span>
+        </a>
+        {% endif %}
       </div>
     </div>
     {% endif %}

@@ -28,16 +28,22 @@ urlpatterns = [
     path("applications/<int:workspace_id>/copilot/", views.workspace_copilot_api),
     path("workspaces/<int:workspace_id>/generate-tud/", views.generate_workspace_tud, name="generate_tud"),
     path("applications/<int:workspace_id>/generate-sud/", views.generate_workspace_tud),
+    # Assessments & Certifications
     path("workspaces/<int:workspace_id>/assessments/generate/", views.generate_workspace_assessment_view, name="generate_assessment"),
     path("assessments/<int:assessment_id>/", views.take_assessment_view, name="take_assessment"),
     path("assessments/<int:assessment_id>/answer-key/", views.assessment_answer_key_view, name="assessment_answer_key"),
     path("assessments/<int:assessment_id>/answer-key/export/<str:fmt>/", views.export_assessment_answer_key, name="export_answer_key"),
     path("assessments/<int:assessment_id>/delete/", views.delete_assessment_view, name="delete_assessment"),
+    # Dedicated Learner Course Academy & Completion Certificates
+    path("courses/", views.courses_catalog_view, name="courses_catalog"),
+    path("workspaces/<int:workspace_id>/course/sync/", views.sync_workspace_course_view, name="sync_workspace_course"),
+    path("courses/<int:course_id>/", views.course_player_view, name="course_player"),
+    path("courses/<int:course_id>/step/complete/", views.complete_course_step_view, name="complete_course_step"),
+    path("courses/<int:course_id>/certificate/", views.course_certificate_view, name="course_certificate"),
+    path("courses/<int:course_id>/certificate/pdf/", views.export_course_certificate_pdf, name="export_course_certificate_pdf"),
     # Sessions & DB Compressed Upload
     path("workspaces/<int:workspace_id>/sessions/create/", views.create_session, name="create_session"),
     path("applications/<int:workspace_id>/sessions/create/", views.create_session),
-    path("workspaces/<int:workspace_id>/sessions/demo/", views.create_demo_session, name="create_demo_session"),
-    path("applications/<int:workspace_id>/sessions/demo/", views.create_demo_session),
     path("sessions/<int:session_id>/", views.session_detail, name="session_detail"),
     path("sessions/<int:session_id>/upload-media/", views.upload_session_media, name="upload_session_media"),
     path("sessions/<int:session_id>/process/", views.process_session_ai, name="process_session_ai"),
@@ -45,7 +51,6 @@ urlpatterns = [
     path("sessions/<int:session_id>/progress/", views.session_progress, name="session_progress"),
     path("sessions/<int:session_id>/generate-sop/", views.generate_session_sop, name="generate_session_sop"),
     path("sessions/<int:session_id>/enrich-sop/", views.enrich_session_sop, name="enrich_session_sop"),
-    path("sessions/<int:session_id>/generate-demo/", views.generate_session_demo, name="generate_session_demo"),
     path("sessions/<int:session_id>/delete/", views.delete_session, name="delete_session"),
     # Compressed DB Media Streaming (Video + Frames)
     path("media/db/<int:media_id>/", views.serve_compressed_media, name="serve_compressed_media"),

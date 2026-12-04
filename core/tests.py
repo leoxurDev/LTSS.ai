@@ -13,9 +13,13 @@ from core.models import (
     Assessment,
     AssessmentAttempt,
     CompressedMedia,
+    Course,
+    CourseCertificate,
+    CourseProgress,
     Document,
     Revision,
     Session,
+    TranscriptSegment,
     UserProfile,
     Workspace,
 )
@@ -89,9 +93,34 @@ class LTSSDjangoPlatformTests(TestCase):
         self.assertEqual(r_ws.status_code, 302)
         ws = Workspace.objects.get(name="Cloud Billing Core")
 
-        r_demo = lead_client.post(f"/workspaces/{ws.id}/sessions/demo/")
-        self.assertEqual(r_demo.status_code, 302)
-        sess = Session.objects.get(workspace=ws)
+        # Removed demo seeding endpoints must return 404
+        self.assertEqual(lead_client.post(f"/workspaces/{ws.id}/sessions/demo/").status_code, 404)
+
+        # Create real session + transcript segments directly (zero sample seeding)
+        sess = Session.objects.create(
+            workspace=ws,
+            name="Settlement Queue Architecture",
+            duration="12:30",
+            sme_name="Lead Architect",
+            status="transcribed",
+        )
+        TranscriptSegment.objects.create(
+            session=sess,
+            timestamp_seconds=12.0,
+            timestamp_formatted="00:12",
+            speaker="Lead Architect",
+            text="Requests arrive at the gateway and are dispatched through the Settlement Queue Kafka topic with idempotency keys.",
+            order_idx=0,
+        )
+        Document.objects.create(
+            workspace=ws,
+            session=sess,
+            doc_type="TRANSCRIPT",
+            title="Master Transcript: Settlement Queue Architecture",
+            content="# Master Video Transcript\n\n### [00:12] Lead Architect\nRequests arrive at the gateway and use the Settlement Queue Kafka topic.",
+            version=1,
+        )
+        self.assertEqual(lead_client.post(f"/sessions/{sess.id}/generate-demo/").status_code, 404)
 
         # Generate Technical SOP from transcript (mocking Gemini REST)
         with patch(
@@ -463,3 +492,157 @@ class LTSSDjangoPlatformTests(TestCase):
             _background_ingest_worker(deleted_id, "url", "https://example.com/missing.mp4")
         finally:
             shutil.rmtree(tmp_dir, ignore_errors=True)
+
+    def test_no_demo_seeding_eta_and_learner_course_certification(self):
+        lead = User.objects.create_user("course_lead", "clead@example.com", "LeadCourse!2026")
+        UserProfile.objects.filter(user=lead).update(role="lead")
+
+        learner = User.objects.create_user(
+            "academy_learner", "learner@example.com", "LearnPass!2026", first_name="Aarav Mehta"
+        )
+        UserProfile.objects.filter(user=learner).update(role="learner")
+
+        ws = Workspace.objects.create(
+            name="Distributed Cache Platform",
+            domain="Cloud Infrastructure",
+            description="Redis Sentinel, eviction policies, and failover SOPs.",
+            created_by=lead,
+        )
+        sess = Session.objects.create(
+            workspace=ws,
+            name="Redis Failover Deep Dive",
+            duration="15:00",
+            sme_name="Priya Nair",
+            source_type="manual_upload",
+            status="transcribed",
+        )
+        CompressedMedia.objects.create(
+            session=sess,
+            asset_kind="video",
+            filename="redis_failover.mp4",
+            mime_type="video/mp4",
+            compression_method="ffmpeg_h264",
+            original_size_bytes=2048,
+            compressed_size_bytes=1024,
+            data_blob=b"fake-mp4-stream",
+        )
+        Document.objects.create(
+            workspace=ws,
+            session=sess,
+            doc_type="TRANSCRIPT",
+            title="Master Transcript: Redis Failover",
+            content="# Master Transcript\n\n### [00:10] Priya Nair\nExplaining Sentinel quorum and min-replicas-to-write.",
+        )
+        Document.objects.create(
+            workspace=ws,
+            session=sess,
+            doc_type="SOP",
+            title="Technical SOP: Redis Failover",
+            content="# Technical SOP\n\n```bash\nredis-cli sentinel masters\n```",
+        )
+        Document.objects.create(
+            workspace=ws,
+            doc_type="TUD",
+            title="Technical Understanding Book: Distributed Cache Platform",
+            content="# Distributed Cache Platform TUD\n\nComplete architecture guide.",
+        )
+        assess = Assessment.objects.create(
+            workspace=ws,
+            title="Distributed Cache Certification Exam",
+            description="Final technical exam",
+            pass_percentage=90,
+            questions_json=[
+                {
+                    "id": 1,
+                    "type": "single_choice",
+                    "topic": "Sentinel Quorum",
+                    "question": "Which command inspects Redis Sentinel primary state?",
+                    "options": ["sentinel masters", "ping pong", "drop db", "flushall"],
+                    "correct_answer": 0,
+                    "explanation": "sentinel masters inspects monitored primaries.",
+                }
+            ],
+            created_by=lead,
+        )
+
+        # 1. Verify UI pages contain zero sample/demo buttons and expose ETA metadata
+        lead_client = Client()
+        self.assertTrue(lead_client.login(username="course_lead", password="LeadCourse!2026"))
+        ws_page = lead_client.get(f"/workspaces/{ws.id}/")
+        self.assertEqual(ws_page.status_code, 200)
+        self.assertNotContains(ws_page, "Create Sample Architecture Session")
+        self.assertContains(ws_page, "data-ltss-eta=")
+
+        sess_page = lead_client.get(f"/sessions/{sess.id}/")
+        self.assertEqual(sess_page.status_code, 200)
+        self.assertNotContains(sess_page, "Populate Sample Architecture Data")
+        self.assertContains(sess_page, "progEta")
+        self.assertContains(sess_page, "data-ltss-eta=")
+
+        prog_json = lead_client.get(f"/sessions/{sess.id}/progress/").json()
+        self.assertIn("estimated_total_seconds", prog_json)
+        self.assertIn("estimated_remaining_seconds", prog_json)
+
+        # 2. Verify Learner role isolation & redirect from workspace authoring to /courses/
+        l_client = Client()
+        self.assertTrue(l_client.login(username="academy_learner", password="LearnPass!2026"))
+        self.assertEqual(l_client.get("/").status_code, 302)
+        self.assertTrue(l_client.get("/").url.endswith("/courses/"))
+        self.assertEqual(l_client.get(f"/workspaces/{ws.id}/").status_code, 302)
+        self.assertEqual(l_client.get(f"/assessments/{assess.id}/answer-key/").status_code, 403)
+        self.assertEqual(l_client.get("/settings/").status_code, 403)
+
+        # 3. Learner searches courses catalog & sees auto-created course from workspace artifacts
+        cat_resp = l_client.get("/courses/?q=Distributed+Cache")
+        self.assertEqual(cat_resp.status_code, 200)
+        self.assertContains(cat_resp, "Distributed Cache Platform")
+        self.assertEqual(l_client.get("/courses/?q=NonexistentStackXYZ").status_code, 200)
+        self.assertNotContains(
+            l_client.get("/courses/?q=NonexistentStackXYZ"), "Distributed Cache Platform"
+        )
+
+        course = Course.objects.get(workspace=ws)
+
+        # 4. Step-by-step Course Player walks through Video -> Transcript -> SOP -> TUD -> Assessment
+        p_resp = l_client.get(f"/courses/{course.id}/")
+        self.assertEqual(p_resp.status_code, 200)
+        self.assertContains(p_resp, "Video Lesson")
+        self.assertContains(p_resp, "Master Transcript")
+        self.assertContains(p_resp, "Technical SOP")
+        self.assertContains(p_resp, "Technical Understanding Book (TUD)")
+        self.assertContains(p_resp, "Certification Assessment")
+
+        # Complete step 1 (video) -> moves cleanly to transcript step
+        step_resp = l_client.post(
+            f"/courses/{course.id}/step/complete/",
+            {
+                "step_key": f"sess_{sess.id}_video",
+                "next_step": f"sess_{sess.id}_transcript",
+            },
+        )
+        self.assertEqual(step_resp.status_code, 302)
+        prog = CourseProgress.objects.get(course=course, user=learner)
+        self.assertIn(f"sess_{sess.id}_video", prog.completed_steps)
+
+        # 5. Certificate stays locked when assessment fails (< 90%)
+        fail_resp = l_client.post(f"/assessments/{assess.id}/", {"q_1": "2"})
+        self.assertEqual(fail_resp.status_code, 200)
+        self.assertFalse(CourseCertificate.objects.filter(course=course, user=learner).exists())
+        self.assertEqual(l_client.get(f"/courses/{course.id}/certificate/pdf/").status_code, 403)
+
+        # 6. Passing assessment at >= 90% unlocks Certificate & downloads valid PDF
+        pass_resp = l_client.post(f"/assessments/{assess.id}/", {"q_1": "0"})
+        self.assertEqual(pass_resp.status_code, 200)
+        cert = CourseCertificate.objects.get(course=course, user=learner)
+        self.assertEqual(cert.score_percent, 100.0)
+        self.assertTrue(cert.certificate_code.startswith("LTSS-"))
+
+        cert_page = l_client.get(f"/courses/{course.id}/certificate/")
+        self.assertEqual(cert_page.status_code, 200)
+        self.assertContains(cert_page, cert.certificate_code)
+        self.assertContains(cert_page, "Aarav Mehta")
+
+        pdf_resp = l_client.get(f"/courses/{course.id}/certificate/pdf/")
+        self.assertEqual(pdf_resp.status_code, 200)
+        pdf_bytes = b"".join(pdf_resp.streaming_content)
+        self.assertTrue(pdf_bytes.startswith(b"%PDF"))

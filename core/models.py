@@ -8,6 +8,7 @@ ROLE_CHOICES = [
     ("lead", "Tech Lead"),
     ("sre", "SRE"),
     ("sme", "SME"),
+    ("learner", "Learner (Course Portal)"),
     ("readonly", "Read-Only User"),
 ]
 
@@ -400,3 +401,79 @@ class WorkspaceChatMessage(models.Model):
 
     def __str__(self):
         return f"[{self.role}] {self.content[:60]}"
+
+
+class Course(models.Model):
+    """Learner-facing structured training course built from Workspace videos, transcripts, SOPs, TUD, and assessments."""
+
+    workspace = models.OneToOneField(
+        Workspace, on_delete=models.CASCADE, related_name="course"
+    )
+    title = models.CharField(max_length=255)
+    description = models.TextField(blank=True, default="")
+    domain = models.CharField(max_length=120, default="General Enterprise")
+    estimated_minutes = models.IntegerField(default=30)
+    is_published = models.BooleanField(default=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="created_courses",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-updated_at", "-id"]
+
+    def __str__(self):
+        return f"Course: {self.title}"
+
+
+class CourseProgress(models.Model):
+    """Per-user step-by-step completion progress inside a Course."""
+
+    course = models.ForeignKey(
+        Course, on_delete=models.CASCADE, related_name="progress_records"
+    )
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="course_progress",
+    )
+    completed_steps = models.JSONField(default=list)
+    current_step = models.CharField(max_length=80, blank=True, default="")
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        unique_together = ("course", "user")
+
+    def __str__(self):
+        return f"{self.user.username} -> {self.course.title} ({len(self.completed_steps)} steps)"
+
+
+class CourseCertificate(models.Model):
+    """Verified completion certificate unlocked when a learner passes the course's final assessment."""
+
+    certificate_code = models.CharField(max_length=40, unique=True)
+    course = models.ForeignKey(
+        Course, on_delete=models.CASCADE, related_name="certificates"
+    )
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="course_certificates",
+    )
+    assessment_attempt = models.ForeignKey(
+        AssessmentAttempt, null=True, blank=True, on_delete=models.SET_NULL
+    )
+    score_percent = models.FloatField(default=0.0)
+    issued_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        unique_together = ("course", "user")
+        ordering = ["-issued_at", "-id"]
+
+    def __str__(self):
+        return f"{self.certificate_code} - {self.user.username} ({self.course.title})"

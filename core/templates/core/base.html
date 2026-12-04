@@ -29,12 +29,18 @@
   <nav class="glass-nav navbar navbar-expand-md py-2">
     <div class="ltss-shell d-flex flex-wrap align-items-center justify-content-between gap-2">
       <div class="d-flex align-items-center gap-2">
-        <a class="navbar-brand d-flex align-items-center gap-2 text-decoration-none m-0" href="/" style="color: var(--text-primary);">
+        <a class="navbar-brand d-flex align-items-center gap-2 text-decoration-none m-0" href="{% if perms.is_learner %}/courses/{% else %}/{% endif %}" style="color: var(--text-primary);">
           <span class="apple-app-badge d-inline-flex align-items-center justify-content-center text-white">
             <i data-lucide="layers" style="width: 17px; height: 17px;"></i>
           </span>
           <span class="fw-bold" style="font-size: clamp(0.95rem, 1.1vw, 1.12rem); letter-spacing: -0.02em;">LTSS.ai</span>
         </a>
+        {% if request.user.is_authenticated and perms.is_learner %}
+        <span class="badge glass-pill px-2 py-0.5 text-muted-adaptive d-none d-sm-inline-flex align-items-center gap-1" style="font-size: 0.7rem;">
+          <i data-lucide="graduation-cap" style="width: 12px; height: 12px;"></i>
+          Learning Academy
+        </span>
+        {% endif %}
       </div>
 
       {% if request.user.is_authenticated %}
@@ -46,9 +52,16 @@
 
       <div class="collapse navbar-collapse flex-grow-0" id="ltssTopNav">
         <div class="d-flex flex-column flex-md-row align-items-stretch align-items-md-center gap-2 pt-2 pt-md-0">
+          {% if not perms.is_learner %}
           <a href="/" class="btn btn-sm btn-glass-ghost d-inline-flex align-items-center gap-2">
             <i data-lucide="layout-grid" style="width: 14px; height: 14px;"></i>
             <span>Workspaces</span>
+          </a>
+          {% endif %}
+
+          <a href="/courses/" class="btn btn-sm btn-glass-ghost d-inline-flex align-items-center gap-2">
+            <i data-lucide="graduation-cap" style="width: 14px; height: 14px;"></i>
+            <span>{% if perms.is_learner %}My Courses{% else %}Courses{% endif %}</span>
           </a>
 
           {% if perms.can_manage_settings %}
@@ -103,7 +116,7 @@
         <div id="ltssHudStage" class="text-muted-adaptive text-truncate" style="font-size: 0.74rem;">Preparing AI context...</div>
       </div>
     </div>
-    <div class="ltss-hud-bar"><div class="ltss-hud-bar-fill"></div></div>
+    <div class="ltss-hud-bar"><div id="ltssHudBarFill" class="ltss-hud-bar-fill"></div></div>
   </div>
 
   <!-- Global Fullscreen Mermaid Inspector Modal -->
@@ -592,25 +605,39 @@
       await _renderSingleMermaidIntoSlot(slot, sanitized, 'ltss_mmd_new_' + Date.now());
     };
 
-    // Minimal live status HUD for long-running artifact generation forms
+    // Minimal live status HUD with Estimated Duration countdown for artifact generation forms
     (function() {
       let timerId = null;
       let startTs = 0;
 
-      window.showLtssStatusHud = function(title, stagesRaw) {
+      window.formatDurationShort = function(totalSecs) {
+        const s = Math.max(0, Math.round(Number(totalSecs) || 0));
+        const m = Math.floor(s / 60);
+        const r = s % 60;
+        if (m <= 0) return `~${r}s`;
+        return r > 0 ? `~${m}m ${r}s` : `~${m}m`;
+      };
+
+      window.showLtssStatusHud = function(title, stagesRaw, etaSeconds) {
         const hud = document.getElementById('ltssStatusHud');
         const titleEl = document.getElementById('ltssHudTitle');
         const stageEl = document.getElementById('ltssHudStage');
         const timerEl = document.getElementById('ltssHudTimer');
+        const fillEl = document.getElementById('ltssHudBarFill');
         if (!hud || !titleEl || !stageEl || !timerEl) return;
 
+        const eta = Math.max(0, parseInt(etaSeconds || '40', 10) || 40);
         const stages = String(stagesRaw || 'Synthesizing with AI...')
           .split('|')
           .map(s => s.trim())
           .filter(Boolean);
         titleEl.textContent = title || 'Generating Artifact';
         stageEl.textContent = stages[0] || 'Working...';
-        timerEl.textContent = '00:00';
+        timerEl.textContent = `00:00 • Est. ${window.formatDurationShort(eta)}`;
+        if (fillEl) {
+          fillEl.classList.remove('is-indeterminate');
+          fillEl.style.width = '8%';
+        }
         hud.classList.remove('d-none');
 
         if (timerId) clearInterval(timerId);
@@ -619,8 +646,16 @@
           const secs = Math.floor((Date.now() - startTs) / 1000);
           const mm = String(Math.floor(secs / 60)).padStart(2, '0');
           const ss = String(secs % 60).padStart(2, '0');
-          timerEl.textContent = `${mm}:${ss}`;
-          const idx = Math.min(stages.length - 1, Math.floor(secs / 4.5));
+          const rem = Math.max(0, eta - secs);
+          timerEl.textContent = rem > 0
+            ? `${mm}:${ss} • ~${rem}s left`
+            : `${mm}:${ss} • Finalizing...`;
+          if (fillEl) {
+            const pct = Math.min(94, Math.max(8, Math.round((secs / Math.max(1, eta)) * 88) + 6));
+            fillEl.style.width = pct + '%';
+          }
+          const stepSecs = Math.max(3.5, eta / Math.max(1, stages.length));
+          const idx = Math.min(stages.length - 1, Math.floor(secs / stepSecs));
           if (stages[idx]) stageEl.textContent = stages[idx];
         }, 500);
       };
@@ -652,6 +687,17 @@
         form.dataset.ltssSubmitting = '1';
 
         const stages = form.getAttribute('data-ltss-stages') || '';
+        let etaSec = parseInt(form.getAttribute('data-ltss-eta') || '40', 10) || 40;
+        const perSess = parseInt(form.getAttribute('data-ltss-eta-per-session') || '0', 10);
+        if (perSess > 0) {
+          const checkedCount = form.querySelectorAll('input[name="session_ids"]:checked').length || 1;
+          etaSec = Math.max(etaSec, 25 + checkedCount * perSess);
+        }
+        const numQsEl = form.querySelector('input[name="num_questions"], select[name="num_questions"]');
+        if (numQsEl) {
+          const qn = parseInt(numQsEl.value || '10', 10) || 10;
+          etaSec = Math.max(25, qn * 3);
+        }
         // Hide open Bootstrap modal smoothly so the floating frosted capsule is unobstructed
         if (window.bootstrap && window.bootstrap.Modal) {
           document.querySelectorAll('.modal.show').forEach(m => {
@@ -664,7 +710,7 @@
           btn.disabled = true;
           btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span>Generating...';
         });
-        window.showLtssStatusHud(title, stages);
+        window.showLtssStatusHud(title, stages, etaSec);
       });
 
       window.addEventListener('pageshow', (e) => {

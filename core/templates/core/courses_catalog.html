@@ -1,0 +1,182 @@
+{% extends "core/base.html" %}
+{% block title %}Learning Academy &amp; Courses — LTSS.ai{% endblock %}
+
+{% block content %}
+<div class="d-grid gap-3 gap-md-4" x-data="{ liveSearch: '{{ query|escapejs }}' }">
+  <!-- Dedicated Learning Academy Hero & Search Header -->
+  <section class="glass-panel">
+    <div class="d-flex flex-column flex-lg-row align-items-start align-items-lg-center justify-content-between gap-3 pb-3 mb-3 border-bottom border-secondary border-opacity-10">
+      <div class="d-flex align-items-start gap-3">
+        <span class="apple-icon-tile d-none d-sm-inline-flex mt-1" style="width: 44px; height: 44px; border-radius: 13px; background: rgba(52, 199, 89, 0.14); color: var(--ios-green);">
+          <i data-lucide="graduation-cap" style="width: 22px; height: 22px;"></i>
+        </span>
+        <div>
+          <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
+            <span class="badge glass-pill px-2.5 py-0.5" style="color: var(--accent); font-size: 0.7rem;">LTSS Learning Academy</span>
+            {% if total_certificates > 0 %}
+            <span class="badge glass-pill px-2.5 py-0.5 text-success" style="font-size: 0.7rem;">
+              <i data-lucide="award" style="width: 11px; height: 11px;"></i>
+              {{ total_certificates }} Certificate{{ total_certificates|pluralize }} Earned
+            </span>
+            {% endif %}
+          </div>
+          <h1 class="fw-bold mb-1" style="font-size: var(--font-title); letter-spacing: -0.02em;">Structured Technical Courses</h1>
+          <p class="text-muted-adaptive mb-0 small">
+            Follow step-by-step courses built from engineering videos, Master Transcripts, Technical SOPs, and TUD books &mdash; pass the certification assessment to earn your PDF certificate.
+          </p>
+        </div>
+      </div>
+
+      {% if perms.can_access_workspaces %}
+      <a href="/" class="btn btn-sm btn-glass-ghost watch-full-btn d-inline-flex align-items-center gap-1.5 flex-shrink-0">
+        <i data-lucide="layout-grid" style="width: 14px; height: 14px;"></i>
+        <span>Authoring Workspaces</span>
+      </a>
+      {% endif %}
+    </div>
+
+    <!-- Course Search & Filters -->
+    <form method="get" action="/courses/" class="row g-2 align-items-center">
+      <div class="col-12 col-md-5">
+        <div class="position-relative">
+          <span class="position-absolute top-50 translate-middle-y text-muted-adaptive" style="left: 0.85rem; pointer-events: none; z-index: 2;">
+            <i data-lucide="search" style="width: 15px; height: 15px;"></i>
+          </span>
+          <input type="search" name="q" x-model="liveSearch" value="{{ query }}"
+                 class="form-control glass-input"
+                 style="padding-left: 2.35rem;"
+                 placeholder="Search courses by stack, domain, or title...">
+        </div>
+      </div>
+
+      <div class="col-6 col-md-3">
+        <select name="domain" onchange="this.form.submit()" class="form-select glass-input">
+          <option value="">All Domains</option>
+          {% for d in all_domains %}
+          <option value="{{ d }}" {% if domain_filter == d %}selected{% endif %}>{{ d }}</option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <div class="col-6 col-md-2">
+        <select name="filter" onchange="this.form.submit()" class="form-select glass-input">
+          <option value="all" {% if status_filter == 'all' %}selected{% endif %}>All Statuses</option>
+          <option value="in_progress" {% if status_filter == 'in_progress' %}selected{% endif %}>In Progress</option>
+          <option value="certified" {% if status_filter == 'certified' %}selected{% endif %}>Certified</option>
+        </select>
+      </div>
+
+      <div class="col-12 col-md-2 d-flex gap-2">
+        <button type="submit" class="btn btn-glass-primary w-100">Search</button>
+        {% if query or domain_filter or status_filter != 'all' %}
+        <a href="/courses/" class="btn btn-glass-ghost" title="Clear Filters">&times;</a>
+        {% endif %}
+      </div>
+    </form>
+  </section>
+
+  <!-- Courses Grid -->
+  {% if course_cards %}
+  <div class="adaptive-grid-cards">
+    {% for card in course_cards %}
+    <article class="glass-panel glass-card-interactive d-flex flex-column justify-content-between gap-3"
+             data-course-meta="{{ card.course.title|lower }} {{ card.course.domain|lower }} {{ card.course.description|lower }}"
+             x-show="!liveSearch.trim() || $el.dataset.courseMeta.includes(liveSearch.trim().toLowerCase())">
+      <div>
+        <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
+          <span class="badge glass-pill px-2.5 py-1" style="color: var(--accent); font-size: 0.7rem;">
+            {{ card.course.domain }}
+          </span>
+          <div class="d-flex align-items-center gap-1.5">
+            {% if not card.course.is_published %}
+            <span class="badge glass-pill text-warning px-2 py-0.5" style="font-size: 0.68rem;">Draft</span>
+            {% endif %}
+            {% if card.certificate %}
+            <span class="badge bg-success bg-opacity-75 text-white px-2 py-0.5 d-inline-flex align-items-center gap-1" style="font-size: 0.68rem;">
+              <i data-lucide="award" style="width: 11px; height: 11px;"></i>
+              Certified
+            </span>
+            {% else %}
+            <span class="badge glass-pill text-muted-adaptive px-2 py-0.5" style="font-size: 0.68rem;">
+              ~{{ card.course.estimated_minutes }} min
+            </span>
+            {% endif %}
+          </div>
+        </div>
+
+        <h3 class="fw-bold mb-1.5" style="font-size: var(--font-subtitle); letter-spacing: -0.01em;">
+          <a href="/courses/{{ card.course.id }}/" class="text-decoration-none" style="color: var(--text-primary);">
+            {{ card.course.title }}
+          </a>
+        </h3>
+        <p class="small text-muted-adaptive mb-3">{{ card.course.description|truncatechars:140 }}</p>
+
+        <!-- Curriculum Coverage Pills -->
+        <div class="d-flex flex-wrap gap-1.5 mb-3">
+          <span class="badge glass-pill px-2 py-0.5" style="font-size: 0.68rem;">
+            {{ card.stats.videos }} Video{{ card.stats.videos|pluralize }}
+          </span>
+          <span class="badge glass-pill px-2 py-0.5" style="font-size: 0.68rem;">
+            {{ card.stats.transcripts }} Transcript{{ card.stats.transcripts|pluralize }}
+          </span>
+          <span class="badge glass-pill px-2 py-0.5" style="font-size: 0.68rem;">
+            {{ card.stats.sops }} SOP{{ card.stats.sops|pluralize }}
+          </span>
+          {% if card.stats.tud %}
+          <span class="badge glass-pill px-2 py-0.5" style="font-size: 0.68rem;">TUD Book</span>
+          {% endif %}
+          {% if card.stats.assessments %}
+          <span class="badge glass-pill px-2 py-0.5" style="font-size: 0.68rem;">
+            {{ card.stats.assessments }} Assessment{{ card.stats.assessments|pluralize }}
+          </span>
+          {% endif %}
+        </div>
+
+        <!-- Step Completion Bar -->
+        <div>
+          <div class="d-flex justify-content-between align-items-center mb-1" style="font-size: 0.72rem;">
+            <span class="text-muted-adaptive">{{ card.completed_steps }} of {{ card.total_steps }} steps completed</span>
+            <span class="fw-bold" style="color: var(--accent);">{{ card.progress_percent }}%</span>
+          </div>
+          <div class="progress" style="height: 6px; border-radius: 999px;">
+            <div class="progress-bar" style="width: {{ card.progress_percent }}%; background: var(--accent-grad);"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 pt-2 border-top border-secondary border-opacity-10">
+        <a href="/courses/{{ card.course.id }}/" class="btn btn-sm btn-glass-primary watch-full-btn d-inline-flex align-items-center gap-1.5">
+          <span>{% if card.completed_steps > 0 and not card.certificate %}Continue Course{% elif card.certificate %}Review Course{% else %}Start Course{% endif %}</span>
+          <i data-lucide="arrow-right" style="width: 14px; height: 14px;"></i>
+        </a>
+
+        {% if card.certificate %}
+        <a href="/courses/{{ card.course.id }}/certificate/" class="btn btn-sm btn-glass-ghost text-success d-inline-flex align-items-center gap-1">
+          <i data-lucide="award" style="width: 14px; height: 14px;"></i>
+          <span>Certificate</span>
+        </a>
+        {% endif %}
+      </div>
+    </article>
+    {% endfor %}
+  </div>
+  {% else %}
+  <section class="glass-panel text-center py-5">
+    <span class="apple-icon-tile mx-auto mb-3" style="width: 52px; height: 52px; border-radius: 15px; background: var(--accent-soft); color: var(--accent);">
+      <i data-lucide="book-open" style="width: 24px; height: 24px;"></i>
+    </span>
+    <h5 class="fw-bold mb-1">No Matching Courses Found</h5>
+    <p class="text-muted-adaptive small mx-auto mb-3" style="max-width: 440px;">
+      {% if query or domain_filter or status_filter != 'all' %}
+        Try clearing your search filters to view all published technical courses.
+      {% else %}
+        Courses appear automatically here as soon as technical teams upload session recordings, SOPs, TUD books, or assessments into a workspace.
+      {% endif %}
+    </p>
+    {% if query or domain_filter or status_filter != 'all' %}
+    <a href="/courses/" class="btn btn-sm btn-glass-primary">Show All Courses</a>
+    {% endif %}
+  </section>
+  {% endif %}
+</div>
+{% endblock %}

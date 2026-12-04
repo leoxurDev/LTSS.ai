@@ -1,0 +1,233 @@
+{% extends "core/base.html" %}
+{% block title %}{{ course.title }} — Course Player — LTSS.ai{% endblock %}
+
+{% block content %}
+<div class="d-grid gap-3 gap-md-4">
+  <!-- Focused Course Header Bar -->
+  <section class="glass-panel">
+    <div class="d-flex flex-column flex-lg-row align-items-start align-items-lg-center justify-content-between gap-3">
+      <div>
+        <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
+          <a href="/courses/" class="badge glass-pill text-decoration-none px-2 py-1" style="font-size: 0.72rem;">
+            &larr; All Courses
+          </a>
+          <span class="badge glass-pill px-2.5 py-1" style="color: var(--accent); font-size: 0.72rem;">{{ course.domain }}</span>
+          <span class="badge glass-pill px-2.5 py-1 text-muted-adaptive" style="font-size: 0.72rem;">
+            ~{{ course.estimated_minutes }} min total
+          </span>
+        </div>
+        <h1 class="fw-bold mb-1" style="font-size: var(--font-title); letter-spacing: -0.02em;">{{ course.title }}</h1>
+        <p class="text-muted-adaptive mb-0 small hide-on-watch">{{ course.description }}</p>
+      </div>
+
+      <div class="d-flex flex-wrap align-items-center gap-2 w-100 w-lg-auto justify-content-lg-end">
+        <div class="glass-pill px-3 py-1.5 d-flex align-items-center gap-2.5" style="min-width: 195px;">
+          <div class="flex-grow-1">
+            <div class="d-flex justify-content-between" style="font-size: 0.68rem;">
+              <span class="text-muted-adaptive">Progress</span>
+              <span class="fw-bold" style="color: var(--accent);">{{ completed_count }}/{{ modules|length }} ({{ progress_percent }}%)</span>
+            </div>
+            <div class="progress mt-1" style="height: 5px;">
+              <div class="progress-bar" style="width: {{ progress_percent }}%; background: var(--accent-grad);"></div>
+            </div>
+          </div>
+        </div>
+
+        <a href="/courses/{{ course.id }}/certificate/"
+           class="btn btn-sm {% if certificate %}btn-glass-primary{% else %}btn-glass-ghost{% endif %} watch-full-btn d-inline-flex align-items-center gap-1.5">
+          <i data-lucide="award" style="width: 14px; height: 14px;"></i>
+          <span>{% if certificate %}View Certificate{% else %}Certificate Status{% endif %}</span>
+        </a>
+      </div>
+    </div>
+  </section>
+
+  {% if modules and active_step %}
+  <!-- Step-by-Step Course Player Split Layout -->
+  <div class="theater-split course-split">
+    <!-- Left Step-by-Step Syllabus Rail -->
+    <aside class="glass-panel align-self-start">
+      <div class="d-flex align-items-center justify-content-between mb-3 pb-2 border-bottom border-secondary border-opacity-10">
+        <span class="fw-bold small text-uppercase" style="letter-spacing: 0.05em; color: var(--text-muted);">Course Curriculum</span>
+        <span class="badge glass-pill px-2 py-0.5" style="font-size: 0.68rem;">{{ modules|length }} Steps</span>
+      </div>
+
+      <div class="d-flex flex-column gap-1.5" style="max-height: 70vh; overflow-y: auto; overflow-x: hidden;">
+        {% for step in modules %}
+        <a href="/courses/{{ course.id }}/?step={{ step.step_key }}"
+           class="text-decoration-none p-2.5 rounded-3 d-flex align-items-start gap-2.5 transition-all"
+           style="border: 1px solid {% if step.step_key == active_step.step_key %}var(--accent){% else %}rgba(148,163,184,0.16){% endif %};
+                  background: {% if step.step_key == active_step.step_key %}var(--accent-soft){% else %}var(--glass-bg-subtle){% endif %};
+                  color: var(--text-primary);">
+          <span class="d-inline-flex align-items-center justify-content-center rounded-circle flex-shrink-0 mt-0.5 fw-bold"
+                style="width: 24px; height: 24px; font-size: 0.7rem;
+                       background: {% if step.completed %}var(--ios-green){% elif step.step_key == active_step.step_key %}var(--accent){% else %}rgba(148,163,184,0.2){% endif %};
+                       color: {% if step.completed or step.step_key == active_step.step_key %}#ffffff{% else %}var(--text-primary){% endif %};">
+            {% if step.completed %}&#10003;{% else %}{{ step.index }}{% endif %}
+          </span>
+          <div class="min-w-0 flex-grow-1">
+            <div class="text-muted-adaptive" style="font-size: 0.66rem; font-weight: 600;">
+              {{ step.kind_label }} &bull; ~{{ step.estimated_mins }}m
+            </div>
+            <div class="fw-semibold" style="font-size: 0.81rem; line-height: 1.32; overflow-wrap: anywhere;">{{ step.title }}</div>
+          </div>
+        </a>
+        {% endfor %}
+      </div>
+    </aside>
+
+    <!-- Main Focused Step Content Stage -->
+    <div class="d-grid gap-3">
+      <section class="glass-panel">
+        <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 pb-3 mb-3 border-bottom border-secondary border-opacity-10">
+          <div>
+            <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
+              <span class="badge glass-pill px-2.5 py-0.5" style="color: var(--accent); font-size: 0.7rem;">
+                Step {{ active_step.index }} of {{ active_step.total }} &bull; {{ active_step.kind_label }}
+              </span>
+              {% if active_step.completed %}
+              <span class="badge bg-success bg-opacity-75 text-white px-2 py-0.5" style="font-size: 0.68rem;">Completed</span>
+              {% endif %}
+            </div>
+            <h2 class="fw-bold mb-0" style="font-size: var(--font-subtitle);">{{ active_step.title }}</h2>
+            <div class="small text-muted-adaptive mt-0.5">{{ active_step.subtitle }}</div>
+          </div>
+
+          {% if active_step.document %}
+          <div class="dropdown">
+            <button class="btn btn-sm btn-glass-ghost dropdown-toggle" type="button" data-bs-toggle="dropdown">
+              Download Material
+            </button>
+            <ul class="dropdown-menu dropdown-menu-end">
+              <li><a class="dropdown-item" href="/documents/{{ active_step.document.id }}/export/pdf/">PDF (.pdf)</a></li>
+              <li><a class="dropdown-item" href="/documents/{{ active_step.document.id }}/export/docx/">Word (.docx)</a></li>
+              <li><a class="dropdown-item" href="/documents/{{ active_step.document.id }}/export/md/">Markdown (.md)</a></li>
+            </ul>
+          </div>
+          {% endif %}
+        </div>
+
+        {% if active_step.kind == 'video' %}
+          {% if active_step.media_id %}
+          <div class="mb-3">
+            <video controls preload="metadata" class="w-100 rounded-4 bg-black shadow-sm" style="max-height: 62vh;" src="/media/db/{{ active_step.media_id }}/"></video>
+          </div>
+          {% elif active_step.session.source_url %}
+          <div class="glass-pill rounded-4 p-4 text-center mb-3">
+            <p class="small text-muted-adaptive mb-2">This lesson is linked to an external recording source.</p>
+            <a href="{{ active_step.session.source_url }}" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-glass-primary">
+              Open Source Video &rarr;
+            </a>
+          </div>
+          {% endif %}
+
+          {% if active_step.frames %}
+          <div class="pt-3 border-top border-secondary border-opacity-10">
+            <h6 class="fw-bold small mb-2">Key Visual Frames Captured from Lesson</h6>
+            <div class="adaptive-grid-cards">
+              {% for fm in active_step.frames %}
+              <div class="glass-panel p-2">
+                <img src="/media/db/{{ fm.id }}/" alt="{{ fm.filename }}" class="w-100 rounded-3" style="object-fit: cover;">
+              </div>
+              {% endfor %}
+            </div>
+          </div>
+          {% endif %}
+
+        {% elif active_step.document %}
+          <textarea id="courseDocRaw" class="d-none">{{ active_step.document.content }}</textarea>
+          <div id="courseRenderedCanvas" class="markdown-body"></div>
+
+        {% elif active_step.kind == 'assessment' and active_step.assessment %}
+          <div class="d-grid gap-3 py-2">
+            <div class="p-4 rounded-4 glass-pill border-0">
+              <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
+                <span class="badge bg-danger bg-opacity-75 text-white px-2.5 py-1" style="font-size: 0.72rem;">
+                  Pass Requirement: {{ active_step.assessment.pass_percentage }}%
+                </span>
+                <span class="small text-muted-adaptive fw-semibold">
+                  {{ active_step.assessment.question_count }} Questions (MCQ, Multi-Select, Matching &amp; Case Studies)
+                </span>
+              </div>
+              <p class="mb-3 small text-secondary-adaptive">{{ active_step.assessment.description }}</p>
+
+              {% if active_step.passed %}
+              <div class="alert glass-pill border-success border-opacity-25 text-success py-2 px-3 small mb-3">
+                <strong>Certification Passed!</strong>
+                {% if active_step.latest_attempt %} Score: {{ active_step.latest_attempt.score_percent }}%{% endif %}
+                &mdash; Your completion certificate is unlocked!
+              </div>
+              {% elif active_step.latest_attempt %}
+              <div class="alert glass-pill border-warning border-opacity-25 text-warning py-2 px-3 small mb-3">
+                Latest Score: <strong>{{ active_step.latest_attempt.score_percent }}%</strong> ({{ active_step.assessment.pass_percentage }}% required to unlock certificate). Review the lessons and retry cleanly.
+              </div>
+              {% endif %}
+
+              <div class="d-flex flex-wrap gap-2">
+                <a href="/assessments/{{ active_step.assessment.id }}/?course_id={{ course.id }}" class="btn btn-glass-primary watch-full-btn">
+                  {% if active_step.passed %}Retake Assessment{% else %}Launch Certification Assessment &rarr;{% endif %}
+                </a>
+                {% if certificate %}
+                <a href="/courses/{{ course.id }}/certificate/" class="btn btn-glass-ghost text-success d-inline-flex align-items-center gap-1.5">
+                  <i data-lucide="award" style="width: 15px; height: 15px;"></i>
+                  <span>Open &amp; Download Certificate</span>
+                </a>
+                {% endif %}
+              </div>
+            </div>
+          </div>
+        {% endif %}
+
+        <!-- Step Navigation Footer -->
+        <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 pt-3 mt-4 border-top border-secondary border-opacity-10">
+          <div>
+            {% if prev_step %}
+            <a href="/courses/{{ course.id }}/?step={{ prev_step.step_key }}" class="btn btn-sm btn-glass-ghost">
+              &larr; Previous Step
+            </a>
+            {% endif %}
+          </div>
+
+          <div class="d-flex flex-wrap gap-2">
+            {% if active_step.kind != 'assessment' %}
+            <form method="post" action="/courses/{{ course.id }}/step/complete/">
+              {% csrf_token %}
+              <input type="hidden" name="step_key" value="{{ active_step.step_key }}">
+              <input type="hidden" name="next_step" value="{% if next_step %}{{ next_step.step_key }}{% endif %}">
+              <button type="submit" class="btn btn-sm btn-glass-primary watch-full-btn">
+                {% if next_step %}Mark Step Complete &amp; Next &rarr;{% else %}Mark Course Content Complete &#10003;{% endif %}
+              </button>
+            </form>
+            {% elif next_step %}
+            <a href="/courses/{{ course.id }}/?step={{ next_step.step_key }}" class="btn btn-sm btn-glass-ghost">
+              Next Step &rarr;
+            </a>
+            {% endif %}
+          </div>
+        </div>
+      </section>
+    </div>
+  </div>
+  {% else %}
+  <section class="glass-panel text-center py-5">
+    <h5 class="fw-bold mb-1">Course Content Pending</h5>
+    <p class="text-muted-adaptive small mb-3">Upload session videos, generate transcripts/SOPs, or synthesize a TUD in the workspace to populate course steps.</p>
+    <a href="/courses/" class="btn btn-sm btn-glass-primary">&larr; Back to Course Catalog</a>
+  </section>
+  {% endif %}
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+  function renderCourseDocument() {
+    const raw = document.getElementById('courseDocRaw')?.value;
+    const target = document.getElementById('courseRenderedCanvas');
+    if (target && raw && window.renderMarkdownAndMermaid) {
+      window.renderMarkdownAndMermaid(raw, target);
+    }
+  }
+  document.addEventListener('DOMContentLoaded', renderCourseDocument);
+  document.addEventListener('ltss:theme-changed', renderCourseDocument);
+</script>
+{% endblock %}

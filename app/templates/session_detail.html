@@ -81,13 +81,6 @@
           <span id="runAiProcessBtnText">Extract Transcript</span>
         </button>
       </form>
-
-      <form action="/sessions/{{ session.id }}/generate-demo" method="POST">
-        <button type="submit" class="px-3.5 py-2.5 bg-white/80 hover:bg-white text-slate-700 text-xs font-semibold rounded-2xl border border-white/80 shadow-xs transition-colors flex items-center space-x-1.5 active:scale-95" title="Load sample transcript &amp; diagrams">
-          <i class="fa-solid fa-wand-magic-sparkles text-brand-600"></i>
-          <span>Demo Data</span>
-        </button>
-      </form>
       {% endif %}
     </div>
   </div>

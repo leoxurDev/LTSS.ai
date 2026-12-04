@@ -1,0 +1,111 @@
+{% extends "core/base.html" %}
+{% block title %}Completion Certificate — {{ course.title }} — LTSS.ai{% endblock %}
+
+{% block content %}
+<div class="d-grid gap-3 gap-md-4">
+  <section class="glass-panel d-flex flex-wrap align-items-center justify-content-between gap-2">
+    <div class="d-flex flex-wrap align-items-center gap-2">
+      <a href="/courses/{{ course.id }}/" class="btn btn-sm btn-glass-ghost">&larr; Back to Course</a>
+      <a href="/courses/" class="btn btn-sm btn-glass-ghost">All Courses</a>
+    </div>
+
+    {% if certificate %}
+    <div class="d-flex flex-wrap gap-2">
+      <button type="button" onclick="window.print()" class="btn btn-sm btn-glass-ghost d-inline-flex align-items-center gap-1.5">
+        <i data-lucide="printer" style="width: 14px; height: 14px;"></i>
+        <span>Print</span>
+      </button>
+      <a href="/courses/{{ course.id }}/certificate/pdf/" class="btn btn-sm btn-glass-primary watch-full-btn d-inline-flex align-items-center gap-1.5">
+        <i data-lucide="download" style="width: 14px; height: 14px;"></i>
+        <span>Download PDF Certificate</span>
+      </a>
+    </div>
+    {% endif %}
+  </section>
+
+  {% if certificate %}
+  <!-- Official Course Completion Certificate Showcase -->
+  <section class="glass-panel p-3 p-md-4">
+    <div class="p-4 p-md-5 rounded-4 text-center position-relative"
+         style="background: linear-gradient(135deg, rgba(248,250,252,0.96), rgba(238,242,255,0.96));
+                color: #0f172a;
+                border: 3px solid #3730a3;
+                box-shadow: inset 0 0 0 4px #ffffff, inset 0 0 0 5px #d97706, 0 24px 50px -16px rgba(15, 23, 42, 0.25);">
+      <div class="fw-bold text-uppercase mb-2" style="color: #4f46e5; letter-spacing: 0.14em; font-size: 0.78rem;">
+        LTSS.ai &bull; Technical Knowledge &amp; Certification Academy
+      </div>
+
+      <h1 class="fw-bold mb-2" style="font-size: clamp(1.75rem, 3.2vw, 2.75rem); color: #0f172a; letter-spacing: -0.02em;">
+        Certificate of Completion
+      </h1>
+      <p class="mb-3" style="color: #475569; font-size: 0.95rem;">This proudly certifies that</p>
+
+      <div class="fw-bold mx-auto pb-2 mb-3"
+           style="font-size: clamp(1.45rem, 2.5vw, 2.15rem); color: #1e3a8a; border-bottom: 1.5px solid #cbd5e1; max-width: 520px;">
+        {{ learner_name }}
+      </div>
+
+      <p class="mx-auto mb-3" style="color: #475569; max-width: 660px; font-size: 0.92rem;">
+        has successfully completed the structured learning path covering all instructional Video Sessions, Master Transcripts, Technical SOPs, Technical Understanding Book (TUD), and passed the certification exam for
+      </p>
+
+      <div class="mx-auto p-3 p-md-4 rounded-4 mb-4"
+           style="max-width: 680px; background: rgba(79, 70, 229, 0.08); border: 1px solid rgba(79, 70, 229, 0.24);">
+        <div class="fw-bold mb-1" style="font-size: clamp(1.1rem, 1.8vw, 1.45rem); color: #1e293b;">
+          {{ course.title }}
+        </div>
+        <div class="fw-semibold" style="color: #4f46e5; font-size: 0.86rem;">
+          Domain: {{ course.domain }} &bull; Assessment Score: {{ certificate.score_percent|floatformat:1 }}% (Pass Requirement: {{ pass_percentage }}%)
+        </div>
+      </div>
+
+      <div class="row g-3 justify-content-center align-items-end pt-3" style="max-width: 720px; margin: 0 auto;">
+        <div class="col-12 col-sm-4">
+          <div class="fw-bold" style="color: #0f172a; font-size: 0.9rem;">{{ certificate.issued_at|date:"F d, Y" }}</div>
+          <div class="text-uppercase mt-1 pt-1" style="border-top: 1px solid #94a3b8; color: #64748b; font-size: 0.7rem; letter-spacing: 0.08em;">
+            Date of Issue
+          </div>
+        </div>
+
+        <div class="col-12 col-sm-4 d-flex justify-content-center">
+          <div class="rounded-circle d-flex flex-column align-items-center justify-content-center text-white shadow"
+               style="width: 78px; height: 78px; background: linear-gradient(135deg, #4f46e5, #0ea5e9);">
+            <span class="fw-bold" style="font-size: 0.68rem; letter-spacing: 0.06em;">VERIFIED</span>
+            <span style="font-size: 0.65rem;">{{ certificate.score_percent|floatformat:0 }}% PASS</span>
+          </div>
+        </div>
+
+        <div class="col-12 col-sm-4">
+          <div class="fw-bold font-monospace" style="color: #0f172a; font-size: 0.9rem;">{{ certificate.certificate_code }}</div>
+          <div class="text-uppercase mt-1 pt-1" style="border-top: 1px solid #94a3b8; color: #64748b; font-size: 0.7rem; letter-spacing: 0.08em;">
+            Verification ID
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  {% else %}
+  <!-- Locked State Until Assessment >= 90% Passed -->
+  <section class="glass-panel text-center py-5">
+    <span class="apple-icon-tile mx-auto mb-3" style="width: 56px; height: 56px; border-radius: 16px; background: rgba(255, 149, 0, 0.14); color: var(--ios-orange);">
+      <i data-lucide="lock" style="width: 26px; height: 26px;"></i>
+    </span>
+    <h4 class="fw-bold mb-2">Certificate Locked</h4>
+    <p class="text-muted-adaptive small mx-auto mb-4" style="max-width: 520px;">
+      Complete all steps in <strong>{{ course.title }}</strong> and score at least <strong>90%</strong> on the final Certification Assessment to unlock and download your verified PDF certificate.
+    </p>
+    <div class="d-flex flex-wrap justify-content-center gap-2">
+      <a href="/courses/{{ course.id }}/" class="btn btn-glass-primary watch-full-btn">
+        Continue Course Modules
+      </a>
+      {% if first_assessment %}
+      <a href="/assessments/{{ first_assessment.id }}/?course_id={{ course.id }}" class="btn btn-glass-ghost">
+        Take Final Assessment &rarr;
+      </a>
+      {% endif %}
+    </div>
+  </section>
+  {% endif %}
+</div>
+{% endblock %}

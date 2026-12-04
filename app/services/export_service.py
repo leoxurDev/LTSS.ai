@@ -679,3 +679,155 @@ def markdown_to_pdf(title: str, content_md: str, app_name: str, doc_type: str, v
     pdf.output(buffer)
     buffer.seek(0)
     return buffer
+
+
+def generate_certificate_pdf(
+    learner_name: str,
+    course_title: str,
+    domain: str,
+    certificate_code: str,
+    score_percent: float,
+    pass_percentage: int,
+    issued_date_str: str,
+    modules_summary: str = "",
+) -> io.BytesIO:
+    """Render an executive A4 landscape completion certificate PDF for verified LTSS course graduates."""
+    pdf = FPDF(orientation="L", unit="mm", format="A4")
+    pdf.set_auto_page_break(auto=False)
+    pdf.add_page()
+
+    # Soft gallery backdrop + outer indigo frame + inner gold accent border
+    pdf.set_fill_color(248, 250, 252)
+    pdf.rect(0, 0, 297, 210, "F")
+
+    pdf.set_draw_color(55, 48, 163)
+    pdf.set_line_width(1.2)
+    pdf.rect(10, 10, 277, 190)
+
+    pdf.set_draw_color(217, 119, 6)
+    pdf.set_line_width(0.45)
+    pdf.rect(14, 14, 269, 182)
+
+    # Top verification pill
+    pdf.set_xy(14, 24)
+    pdf.set_font("helvetica", "B", 10)
+    pdf.set_text_color(79, 70, 229)
+    pdf.cell(
+        269,
+        7,
+        sanitize_pdf_text("LTSS.AI  |  TECHNICAL KNOWLEDGE & CERTIFICATION ACADEMY"),
+        align="C",
+        new_x="LMARGIN",
+        new_y="NEXT",
+    )
+
+    # Certificate headline
+    pdf.set_xy(14, 36)
+    pdf.set_font("helvetica", "B", 28)
+    pdf.set_text_color(15, 23, 42)
+    pdf.cell(269, 14, "Certificate of Completion", align="C", new_x="LMARGIN", new_y="NEXT")
+
+    pdf.set_xy(24, 53)
+    pdf.set_font("helvetica", "", 11.5)
+    pdf.set_text_color(71, 85, 105)
+    pdf.cell(
+        249,
+        7,
+        sanitize_pdf_text("This certifies that"),
+        align="C",
+        new_x="LMARGIN",
+        new_y="NEXT",
+    )
+
+    # Recipient Name
+    pdf.set_xy(24, 65)
+    pdf.set_font("helvetica", "B", 24)
+    pdf.set_text_color(30, 58, 138)
+    pdf.cell(
+        249,
+        13,
+        sanitize_pdf_text(learner_name or "Verified Learner"),
+        align="C",
+        new_x="LMARGIN",
+        new_y="NEXT",
+    )
+
+    # Subtle underline under learner name
+    pdf.set_draw_color(203, 213, 225)
+    pdf.set_line_width(0.4)
+    pdf.line(74, 81, 223, 81)
+
+    pdf.set_xy(24, 88)
+    pdf.set_font("helvetica", "", 11.5)
+    pdf.set_text_color(71, 85, 105)
+    pdf.cell(
+        249,
+        7,
+        sanitize_pdf_text(
+            "has successfully completed all instructional video sessions, transcripts, Technical SOPs, TUD architecture guides, and passed the certification assessment for"
+        )[:98],
+        align="C",
+        new_x="LMARGIN",
+        new_y="NEXT",
+    )
+
+    # Course Title Box
+    pdf.set_fill_color(238, 242, 255)
+    pdf.set_draw_color(199, 210, 254)
+    pdf.rect(34, 100, 229, 30, "DF")
+
+    pdf.set_xy(38, 104)
+    pdf.set_font("helvetica", "B", 16)
+    pdf.set_text_color(30, 41, 59)
+    pdf.cell(221, 9, sanitize_pdf_text(course_title), align="C", new_x="LMARGIN", new_y="NEXT")
+
+    pdf.set_xy(38, 115)
+    pdf.set_font("helvetica", "", 10.5)
+    pdf.set_text_color(79, 70, 229)
+    subline = f"Domain: {domain or 'Enterprise Systems'}   |   Score: {score_percent:.1f}% (Pass Threshold: {pass_percentage}%)"
+    pdf.cell(221, 7, sanitize_pdf_text(subline), align="C", new_x="LMARGIN", new_y="NEXT")
+
+    if modules_summary:
+        pdf.set_xy(30, 136)
+        pdf.set_font("helvetica", "I", 9.5)
+        pdf.set_text_color(100, 116, 139)
+        pdf.cell(237, 6, sanitize_pdf_text(modules_summary), align="C", new_x="LMARGIN", new_y="NEXT")
+
+    # Footer metadata: Date left, Seal center, Credential ID right
+    pdf.set_draw_color(148, 163, 184)
+    pdf.line(36, 168, 102, 168)
+    pdf.line(195, 168, 261, 168)
+
+    pdf.set_xy(36, 170)
+    pdf.set_font("helvetica", "B", 9.5)
+    pdf.set_text_color(30, 41, 59)
+    pdf.cell(66, 5, sanitize_pdf_text(issued_date_str), align="C")
+    pdf.set_xy(36, 176)
+    pdf.set_font("helvetica", "", 8.5)
+    pdf.set_text_color(100, 116, 139)
+    pdf.cell(66, 5, "DATE OF ISSUE", align="C")
+
+    # Center verified seal badge
+    pdf.set_fill_color(55, 48, 163)
+    pdf.ellipse(134, 152, 29, 29, "F")
+    pdf.set_xy(134, 161)
+    pdf.set_font("helvetica", "B", 8.5)
+    pdf.set_text_color(255, 255, 255)
+    pdf.cell(29, 5, "VERIFIED", align="C")
+    pdf.set_xy(134, 167)
+    pdf.set_font("helvetica", "", 7)
+    pdf.cell(29, 4, f"{score_percent:.0f}% PASS", align="C")
+
+    pdf.set_xy(195, 170)
+    pdf.set_font("helvetica", "B", 9.5)
+    pdf.set_text_color(30, 41, 59)
+    pdf.cell(66, 5, sanitize_pdf_text(certificate_code), align="C")
+    pdf.set_xy(195, 176)
+    pdf.set_font("helvetica", "", 8.5)
+    pdf.set_text_color(100, 116, 139)
+    pdf.cell(66, 5, "VERIFICATION ID", align="C")
+
+    buffer = io.BytesIO()
+    pdf.output(buffer)
+    buffer.seek(0)
+    return buffer

@@ -305,6 +305,12 @@ html[data-theme="dark"] .btn-close {
   grid-template-columns: minmax(0, 1fr);
   gap: clamp(0.75rem, 1.5vw, 1.5rem);
 }
+@media (min-width: 992px) {
+  .theater-split.course-split {
+    grid-template-columns: minmax(270px, 330px) minmax(0, 1fr);
+    align-items: start;
+  }
+}
 @media (min-width: 1200px) {
   .theater-split.has-sidebar {
     grid-template-columns: minmax(280px, 340px) minmax(0, 1fr);
@@ -506,10 +512,15 @@ html[data-theme="dark"] .btn-close {
 }
 
 .ltss-hud-bar-fill {
-  width: 42%;
+  width: 10%;
   height: 100%;
   background: var(--accent-grad);
   border-radius: 999px;
+  transition: width 0.55s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.ltss-hud-bar-fill.is-indeterminate {
+  width: 42%;
   animation: ltssHudSweep 1.35s ease-in-out infinite;
 }
 
