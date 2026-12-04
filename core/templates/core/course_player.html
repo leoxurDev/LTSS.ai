@@ -41,7 +41,7 @@
   .lms-flash-card {
     position: relative;
     width: 100%;
-    min-height: 260px;
+    min-height: 215px;
     transform-style: preserve-3d;
     transition: transform 0.5s cubic-bezier(0.22, 1, 0.36, 1);
     cursor: pointer;
@@ -57,11 +57,12 @@
     display: flex;
     flex-direction: column;
     justify-content: center;
-    padding: 2rem;
+    padding: 1.5rem 1.75rem;
     border-radius: 1.25rem;
     background: var(--glass-bg-elevated);
     border: 1px solid var(--glass-border);
     box-shadow: var(--glass-shadow);
+    overflow-y: auto;
   }
   .lms-flash-face.is-back {
     transform: rotateY(180deg);
@@ -97,7 +98,7 @@
           <div class="flex-grow-1">
             <div class="d-flex justify-content-between" style="font-size: 0.68rem;">
               <span class="text-muted-adaptive">Course Progress</span>
-              <span class="fw-bold" style="color: var(--accent);">{{ completed_count }}/{{ modules|length }} ({{ progress_percent }}%)</span>
+              <span class="fw-bold" style="color: var(--accent);">{{ completed_count }}/{{ total_core_count }} ({{ progress_percent }}%)</span>
             </div>
             <div class="progress mt-1" style="height: 5px;">
               <div class="progress-bar" style="width: {{ progress_percent }}%; background: var(--accent-grad);"></div>
@@ -155,7 +156,7 @@
       <a href="/courses/{{ course.id }}/?step={{ studio_links.gallery }}"
          class="btn btn-sm {% if active_step.kind == 'images_gallery' %}btn-glass-primary{% else %}btn-glass-ghost{% endif %} py-1 px-2.5 d-inline-flex align-items-center gap-1.5" style="font-size: 0.78rem;">
         <i data-lucide="images" style="width: 14px; height: 14px;"></i>
-        <span>Visual Gallery</span>
+        <span>Technical Images ({{ visual_gallery|length }})</span>
       </a>
       {% endif %}
       {% if studio_links.exam %}
@@ -194,17 +195,17 @@
   {% if modules and active_step %}
   <!-- Side-by-Side Modern Course Theater -->
   <div class="lms-workspace-grid">
-    <!-- Sticky Left Syllabus Sidebar -->
+    <!-- Sticky Left Syllabus Sidebar (Clean Numbered Core Modules + Uncluttered Study Studio) -->
     <aside class="glass-panel lms-sidebar-sticky p-3">
       <div class="d-flex align-items-center justify-content-between mb-2.5 pb-2 border-bottom border-secondary border-opacity-10">
-        <span class="fw-bold text-uppercase" style="font-size: 0.7rem; letter-spacing: 0.06em; color: var(--text-muted);">Course Syllabus</span>
-        <span class="badge glass-pill px-2 py-0.5" style="font-size: 0.66rem;">{{ completed_count }}/{{ modules|length }} Done</span>
+        <span class="fw-bold text-uppercase" style="font-size: 0.7rem; letter-spacing: 0.06em; color: var(--text-muted);">Course Modules</span>
+        <span class="badge glass-pill px-2 py-0.5" style="font-size: 0.66rem;">{{ completed_count }}/{{ total_core_count }} Done</span>
       </div>
 
-      <div class="d-flex flex-column gap-2" style="max-height: 70vh; overflow-y: auto; overflow-x: hidden;">
-        {% for sec in sections %}
+      <div class="d-flex flex-column gap-2.5" style="max-height: 70vh; overflow-y: auto; overflow-x: hidden;">
+        {% for sec in core_sections %}
         <div>
-          <div class="fw-bold text-muted-adaptive px-1 mb-1" style="font-size: 0.68rem; text-transform: uppercase; letter-spacing: 0.04em;">
+          <div class="fw-bold text-muted-adaptive px-1 mb-1" style="font-size: 0.66rem; text-transform: uppercase; letter-spacing: 0.05em;">
             {{ sec.title }}
           </div>
           <div class="d-flex flex-column gap-1">
@@ -218,7 +219,7 @@
                     style="width: 21px; height: 21px; font-size: 0.66rem;
                            background: {% if step.completed %}var(--ios-green){% elif step.step_key == active_step.step_key %}var(--accent){% else %}rgba(148,163,184,0.22){% endif %};
                            color: {% if step.completed or step.step_key == active_step.step_key %}#ffffff{% else %}var(--text-primary){% endif %};">
-                {% if step.completed %}&#10003;{% else %}{{ step.index }}{% endif %}
+                {% if step.completed %}&#10003;{% else %}{{ step.core_index }}{% endif %}
               </span>
               <div class="min-w-0 flex-grow-1">
                 <div class="fw-semibold" style="font-size: 0.8rem; line-height: 1.28; overflow-wrap: anywhere;">{{ step.title }}</div>
@@ -231,6 +232,32 @@
           </div>
         </div>
         {% endfor %}
+
+        {% if studio_modules %}
+        <div class="pt-2 mt-1 border-top border-secondary border-opacity-10">
+          <div class="fw-bold text-muted-adaptive px-1 mb-1.5" style="font-size: 0.66rem; text-transform: uppercase; letter-spacing: 0.05em;">
+            Interactive Study Studio
+          </div>
+          <div class="d-flex flex-column gap-1">
+            {% for step in studio_modules %}
+            <a href="/courses/{{ course.id }}/?step={{ step.step_key }}"
+               class="text-decoration-none p-2 rounded-3 d-flex align-items-center gap-2 transition-all"
+               style="border: 1px solid {% if step.step_key == active_step.step_key %}var(--accent){% else %}rgba(148,163,184,0.14){% endif %};
+                      background: {% if step.step_key == active_step.step_key %}var(--accent-soft){% else %}var(--glass-bg-subtle){% endif %};
+                      color: var(--text-primary);">
+              <span class="apple-icon-tile flex-shrink-0" style="width: 24px; height: 24px; border-radius: 7px; background: var(--accent-soft); color: var(--accent);">
+                <i data-lucide="{{ step.icon }}" style="width: 13px; height: 13px;"></i>
+              </span>
+              <div class="min-w-0 flex-grow-1">
+                <div class="fw-semibold" style="font-size: 0.78rem; line-height: 1.25;">
+                  {{ step.title }}{% if step.kind == 'flashcards' %} ({{ flashcards|length }}){% endif %}
+                </div>
+              </div>
+            </a>
+            {% endfor %}
+          </div>
+        </div>
+        {% endif %}
       </div>
     </aside>
 
@@ -242,13 +269,15 @@
           <div>
             <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
               <span class="badge glass-pill px-2.5 py-0.5" style="color: var(--accent); font-size: 0.7rem;">
-                {{ active_step.kind_label }} &bull; Step {{ active_step.index }} of {{ active_step.total }}
+                {% if active_step.core_index %}Module {{ active_step.core_index }} of {{ total_core_count }}{% else %}Study Studio{% endif %} &bull; {{ active_step.kind_label }}
               </span>
               {% if active_step.completed %}
               <span class="badge bg-success bg-opacity-75 text-white px-2 py-0.5" style="font-size: 0.68rem;">Completed</span>
               {% endif %}
             </div>
-            <h2 class="fw-bold mb-0" style="font-size: clamp(1.1rem, 1.5vw, 1.4rem);">{{ active_step.title }}</h2>
+            <h2 class="fw-bold mb-0" style="font-size: clamp(1.1rem, 1.5vw, 1.4rem);">
+              {{ active_step.title }}{% if active_step.kind == 'flashcards' %} ({{ flashcards|length }} Cards){% endif %}
+            </h2>
             <div class="small text-muted-adaptive mt-0.5">{{ active_step.subtitle }}</div>
           </div>
 
@@ -306,7 +335,7 @@
               <div class="ios-segmented-track">
                 {% if active_step.sop_content_snapshot %}
                 <button type="button" @click="lessonTab='sop'; $nextTick(renderLessonMarkdown)"
-                        :class="lessonTab==='sop' || (lessonTab==='video' && !{% if active_step.media_id or active_step.source_url %}true{% else %}false{% endif %}) ? 'is-active' : ''"
+                        :class="lessonTab==='sop' || lessonTab==='video' ? 'is-active' : ''"
                         class="ios-segmented-tab">
                   <i data-lucide="clipboard-list" style="width: 14px; height: 14px;"></i>
                   <span>Technical SOP v{{ active_step.sop_doc_version }}</span>
@@ -314,7 +343,7 @@
                 {% endif %}
                 {% if active_step.transcript_content_snapshot %}
                 <button type="button" @click="lessonTab='transcript'; $nextTick(renderLessonMarkdown)"
-                        :class="lessonTab==='transcript' ? 'is-active' : ''"
+                        :class="lessonTab==='transcript' || (!{% if active_step.sop_content_snapshot %}true{% else %}false{% endif %} && lessonTab==='video') ? 'is-active' : ''"
                         class="ios-segmented-tab">
                   <i data-lucide="file-text" style="width: 14px; height: 14px;"></i>
                   <span>Master Transcript</span>
@@ -364,9 +393,18 @@
                 {% for fm in active_step.frames %}
                 <div class="glass-panel p-2">
                   <a href="/media/db/{{ fm.media_id }}/" target="_blank">
-                    <img src="/media/db/{{ fm.media_id }}/" alt="{{ fm.filename }}" class="w-100 rounded-3 mb-1" style="object-fit: cover;">
+                    <img src="/media/db/{{ fm.media_id }}/" alt="{{ fm.filename }}" class="w-100 rounded-3 mb-1.5" style="object-fit: cover;">
                   </a>
-                  <div class="text-end font-monospace text-muted-adaptive" style="font-size: 0.68rem;">{{ fm.timestamp }}</div>
+                  <div class="d-flex justify-content-between align-items-center font-monospace text-muted-adaptive" style="font-size: 0.68rem;">
+                    <span>{{ fm.timestamp }}</span>
+                    {% if perms.can_upload_video %}
+                    <form method="post" action="/media/db/{{ fm.media_id }}/delete/" class="d-inline">
+                      {% csrf_token %}
+                      <input type="hidden" name="next" value="/courses/{{ course.id }}/?step={{ active_step.step_key }}&tab=frames">
+                      <button type="submit" class="btn btn-sm btn-glass-ghost text-danger py-0 px-1" title="Remove non-technical image">&times;</button>
+                    </form>
+                    {% endif %}
+                  </div>
                 </div>
                 {% endfor %}
               </div>
@@ -431,22 +469,35 @@
         </div>
 
         {% elif active_step.kind == 'images_gallery' %}
-        <!-- Visual Architecture Gallery -->
+        <!-- Required Technical Images Gallery -->
         <div class="d-grid gap-3">
-          <p class="small text-muted-adaptive mb-0">
-            Visual screenshots and system diagrams captured across workspace sessions. Click any image to view full resolution.
-          </p>
+          <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+            <p class="small text-muted-adaptive mb-0">
+              Curated technical diagrams, code screens, and SOP architecture visuals extracted for this course.
+            </p>
+          </div>
           <div class="adaptive-grid-cards">
             {% for img in visual_gallery %}
-            <div class="glass-panel p-2.5 d-flex flex-column gap-2">
+            <div class="glass-panel p-2 d-flex flex-column gap-2">
               <a href="/media/db/{{ img.media_id }}/" target="_blank" class="d-block">
                 <img src="/media/db/{{ img.media_id }}/" alt="{{ img.caption }}" class="w-100 rounded-3" style="object-fit: cover; max-height: 220px;">
               </a>
-              <div class="d-flex justify-content-between align-items-center small">
-                <span class="fw-semibold text-truncate" style="max-width: 75%;">{{ img.session_name }}</span>
-                <span class="badge glass-pill px-2 py-0.5 font-monospace" style="font-size: 0.68rem;">{{ img.timestamp }}</span>
+              <div class="d-flex justify-content-between align-items-center small gap-1.5">
+                <span class="fw-semibold text-truncate">{{ img.session_name }}</span>
+                <div class="d-flex align-items-center gap-1 flex-shrink-0">
+                  <span class="badge glass-pill px-2 py-0.5 font-monospace" style="font-size: 0.68rem;">{{ img.timestamp }}</span>
+                  {% if perms.can_upload_video %}
+                  <form method="post" action="/media/db/{{ img.media_id }}/delete/" class="d-inline">
+                    {% csrf_token %}
+                    <input type="hidden" name="next" value="/courses/{{ course.id }}/?step=course_visual_gallery">
+                    <button type="submit" class="btn btn-sm btn-glass-ghost text-danger py-0 px-1" title="Remove non-technical image">&times;</button>
+                  </form>
+                  {% endif %}
+                </div>
               </div>
             </div>
+            {% empty %}
+            <p class="small text-muted-adaptive mb-0">No technical images left in this gallery.</p>
             {% endfor %}
           </div>
         </div>
@@ -481,11 +532,16 @@
               </div>
 
               <div class="lms-flash-face is-back">
-                <div class="d-flex justify-content-between align-items-center mb-3">
+                <div class="d-flex justify-content-between align-items-center mb-2">
                   <span class="badge glass-pill px-2.5 py-1" style="color: var(--ios-green); font-size: 0.72rem;">Verified Answer</span>
                   <span class="text-muted-adaptive" style="font-size: 0.72rem;">Click to flip back</span>
                 </div>
-                <p class="mb-0 text-center fw-medium" style="font-size: 1rem; line-height: 1.65;" x-text="current().back"></p>
+                <template x-if="current().topic === 'Operational Command' || (current().back || '').includes('\n')">
+                  <pre class="p-3 rounded-3 text-start font-monospace mb-0" style="background: var(--code-bg); color: var(--code-fg); font-size: 0.84rem; white-space: pre-wrap; max-height: 155px; overflow-y: auto;" x-text="current().back"></pre>
+                </template>
+                <template x-if="current().topic !== 'Operational Command' && !(current().back || '').includes('\n')">
+                  <p class="mb-0 text-center fw-medium" style="font-size: 0.98rem; line-height: 1.6;" x-text="current().back"></p>
+                </template>
               </div>
             </div>
           </div>

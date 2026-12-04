@@ -1150,7 +1150,6 @@ def workspace_chat_thread_delete_api(request, workspace_id: int, thread_id: int)
 
 
 @require_POST
-@require_POST
 @require_permission("can_create_session")
 def delete_session(request, session_id: int):
     sess = get_object_or_404(Session, id=session_id)
@@ -1195,6 +1194,39 @@ def serve_compressed_media(request, media_id: int):
     resp["Content-Length"] = str(total_len)
     resp["Cache-Control"] = "private, max-age=3600"
     return resp
+
+
+@require_POST
+@require_permission("can_upload_video")
+def delete_compressed_media(request, media_id: int):
+    media = get_object_or_404(CompressedMedia.objects.select_related("session"), id=media_id)
+    sess_id = media.session_id
+    TranscriptSegment.objects.filter(frame_media=media).update(frame_media=None, image_path="")
+    media.delete()
+    next_url = request.POST.get("next") or f"/sessions/{sess_id}/?tab=frames"
+    return redirect(next_url if next_url.startswith("/") else f"/sessions/{sess_id}/?tab=frames")
+
+
+@require_POST
+@require_permission("can_upload_video")
+def prune_session_unreferenced_frames(request, session_id: int):
+    """Delete unwanted/unreferenced video frames, retaining only screenshots cited in SOP/TUD/Transcript."""
+    sess = get_object_or_404(Session, id=session_id)
+    cited_ids = set()
+    for doc in Document.objects.filter(workspace=sess.workspace, doc_type__in=["SOP", "TUD", "SUD", "TRANSCRIPT"]):
+        for m in re.findall(r"/media/db/(\d+)/", doc.content or ""):
+            cited_ids.add(int(m))
+    for seg_mid in sess.transcript_segments.filter(frame_media__isnull=False).values_list("frame_media_id", flat=True):
+        if seg_mid:
+            cited_ids.add(int(seg_mid))
+    qs = CompressedMedia.objects.filter(session=sess, asset_kind="frame")
+    if cited_ids:
+        qs.exclude(id__in=cited_ids).delete()
+    else:
+        # Remove all frames beyond the top 4 if nothing was explicitly cited yet
+        keep_ids = list(qs.values_list("id", flat=True)[:4])
+        qs.exclude(id__in=keep_ids).delete()
+    return redirect(f"/sessions/{sess.id}/?tab=frames")
 
 
 # ==================== DOCUMENTS: EDIT, COPILOT, EXPORT & APPROVAL ==================== #
@@ -2423,26 +2455,60 @@ def course_player_view(request, course_id: int):
         else []
     )
 
-    # Filter out legacy TOC/metadata boilerplate flashcards transparently
-    from core.services.course_builder import _is_conceptual_heading, _extract_fallback_flashcards_and_audio
+    # Filter out boilerplate TOC/Purpose/Overview cards AND clean curated technical visuals
+    from core.services.course_builder import (
+        _extract_fallback_flashcards_and_audio,
+        get_curated_visual_gallery,
+        is_valid_flashcard,
+    )
 
     raw_cards = [
         c for c in (course.flashcards_json or [])
-        if _is_conceptual_heading(c.get("front", ""))
+        if is_valid_flashcard(c)
     ]
-    if not raw_cards and course.workspace:
-        raw_cards, _ = _extract_fallback_flashcards_and_audio(
+    if (not raw_cards or len(raw_cards) < len(course.flashcards_json or [])) and course.workspace:
+        fresh_cards, _ = _extract_fallback_flashcards_and_audio(
             course.workspace,
             course.title,
             list(course.workspace.sessions.all()),
             course.workspace.documents.filter(doc_type__in=["TUD", "SUD"], session__isnull=True).first(),
         )
+        # Keep existing valid cards plus fresh conceptual cards without exceeding 12
+        seen_f = {c["front"].lower() for c in raw_cards}
+        for fc in fresh_cards:
+            if fc["front"].lower() not in seen_f and len(raw_cards) < 12:
+                seen_f.add(fc["front"].lower())
+                raw_cards.append(fc)
+
+    curated_gallery = get_curated_visual_gallery(course)
+
+    core_modules = [
+        m for m in modules
+        if m.get("kind") not in ("audio_overview", "images_gallery", "flashcards")
+    ]
+    studio_modules = [
+        m for m in modules
+        if m.get("kind") in ("audio_overview", "images_gallery", "flashcards")
+    ]
+    core_sections = []
+    sec_map = {}
+    for idx_c, m in enumerate(core_modules, start=1):
+        m["core_index"] = idx_c
+        sec_title = m.get("section") or "Course Curriculum"
+        if sec_title not in sec_map:
+            s_obj = {"title": sec_title, "steps": []}
+            sec_map[sec_title] = s_obj
+            core_sections.append(s_obj)
+        sec_map[sec_title]["steps"].append(m)
+
+    core_completed = sum(1 for m in core_modules if m["completed"])
+    progress_pct = int(round((core_completed / len(core_modules)) * 100)) if core_modules else progress_pct
 
     studio_links = {
         "first_lesson": next((m["step_key"] for m in modules if m.get("kind") in ("lesson", "video")), None),
         "tud": next((m["step_key"] for m in modules if m.get("kind") == "tud"), None),
         "audio": next((m["step_key"] for m in modules if m.get("kind") == "audio_overview"), None),
-        "gallery": next((m["step_key"] for m in modules if m.get("kind") == "images_gallery"), None),
+        "gallery": next((m["step_key"] for m in modules if m.get("kind") == "images_gallery"), None) if curated_gallery else None,
         "flashcards": next((m["step_key"] for m in modules if m.get("kind") == "flashcards"), None),
         "exam": next((m["step_key"] for m in modules if m.get("kind") == "assessment"), None),
     }
@@ -2454,6 +2520,9 @@ def course_player_view(request, course_id: int):
             "course": course,
             "workspace": course.workspace,
             "modules": modules,
+            "core_modules": core_modules,
+            "studio_modules": studio_modules,
+            "core_sections": core_sections,
             "sections": sections,
             "stats": stats,
             "active_step": active_step,
@@ -2461,12 +2530,13 @@ def course_player_view(request, course_id: int):
             "next_step": next_step,
             "initial_lesson_tab": initial_lesson_tab,
             "studio_links": studio_links,
-            "completed_count": completed_count,
+            "completed_count": core_completed if core_modules else completed_count,
+            "total_core_count": len(core_modules) if core_modules else len(modules),
             "progress_percent": progress_pct,
             "certificate": cert,
             "flashcards": raw_cards,
             "audio_overview": course.audio_overview_script or {},
-            "visual_gallery": course.visual_gallery_json or [],
+            "visual_gallery": curated_gallery,
             "pending_updates": pending_updates,
             "user_assignment": user_assignment,
             "assign_status": assign_status,

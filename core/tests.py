@@ -724,7 +724,8 @@ class LTSSDjangoPlatformTests(TestCase):
 
         # Add segments, frames, docs & assessment for rich modern Course creation
         part1 = split_parts[0]
-        CompressedMedia.objects.create(
+        # Add required technical frame + an unwanted unreferenced filler frame to test strict curation
+        req_frame = CompressedMedia.objects.create(
             session=part1,
             asset_kind="frame",
             filename="frame_01.webp",
@@ -735,12 +736,24 @@ class LTSSDjangoPlatformTests(TestCase):
             timestamp_seconds=1.0,
             data_blob=b"webp",
         )
+        unwanted_frame = CompressedMedia.objects.create(
+            session=part1,
+            asset_kind="frame",
+            filename="filler_cam.webp",
+            mime_type="image/webp",
+            compression_method="webp_zlib",
+            original_size_bytes=900,
+            compressed_size_bytes=450,
+            timestamp_seconds=0.0,
+            data_blob=b"cam",
+        )
         TranscriptSegment.objects.create(
             session=part1,
             timestamp_seconds=0.0,
             timestamp_formatted="00:00",
             speaker="Ananya SRE",
             text="Envoy sidecars enforce strict mTLS between pods.",
+            frame_media=req_frame,
             order_idx=0,
         )
         sop_doc = Document.objects.create(
@@ -748,7 +761,7 @@ class LTSSDjangoPlatformTests(TestCase):
             session=part1,
             doc_type="SOP",
             title="Technical SOP: Sidecar Rotation",
-            content="## Sidecar Certificate Check\nRun `istioctl proxy-status` to verify mTLS sync.\n```bash\nistioctl proxy-status\n```",
+            content=f"## 1. Purpose, Plain-English Summary & Document Overview\nThis explains mTLS.\n\n## Sidecar Certificate Check\n![Envoy Screen](/media/db/{req_frame.id}/)\nRun `istioctl proxy-status` to verify mTLS sync.\n```bash\nistioctl proxy-status\n```",
             version=1,
         )
         tud_doc = Document.objects.create(
@@ -776,13 +789,24 @@ class LTSSDjangoPlatformTests(TestCase):
             created_by=mgr,
         )
 
-        # 3. Initial publish creates frozen snapshot + Audio Overview + Flashcards + Visual Images Gallery + Bit Clips
+        # 3. Initial publish creates frozen snapshot + curated technical visuals ONLY + conceptual flashcards (no Purpose/TOC)
         self.assertEqual(mgr_client.post(f"/workspaces/{ws.id}/course/sync/", {"is_published": "true", "push_latest": "true"}).status_code, 302)
         course = Course.objects.get(workspace=ws)
         self.assertTrue(len(course.flashcards_json) >= 1)
-        self.assertFalse(any("Book Map" in c.get("front", "") or "Table of Contents" in c.get("front", "") for c in course.flashcards_json))
+        self.assertFalse(any(
+            tok in c.get("front", "")
+            for c in course.flashcards_json
+            for tok in ("Book Map", "Table of Contents", "Document Overview", "Plain-English Summary")
+        ))
         self.assertTrue(len((course.audio_overview_script or {}).get("chapters", [])) >= 2)
-        self.assertTrue(len(course.visual_gallery_json) >= 1)
+        # Only req_frame cited in SOP is kept; unwanted_frame is excluded
+        gallery_ids = [g["media_id"] for g in course.visual_gallery_json]
+        self.assertEqual(gallery_ids, [req_frame.id])
+
+        # Verify prune-frames removes unreferenced/unwanted filler frames cleanly
+        self.assertEqual(mgr_client.post(f"/sessions/{part1.id}/prune-frames/").status_code, 302)
+        self.assertTrue(CompressedMedia.objects.filter(id=req_frame.id).exists())
+        self.assertFalse(CompressedMedia.objects.filter(id=unwanted_frame.id).exists())
 
         l_client = Client()
         self.assertTrue(l_client.login(username="emp_learner", password="EmpPass!2026"))
@@ -793,7 +817,7 @@ class LTSSDjangoPlatformTests(TestCase):
 
         r_imgs = l_client.get(f"/courses/{course.id}/?step=course_visual_gallery")
         self.assertEqual(r_imgs.status_code, 200)
-        self.assertContains(r_imgs, "Architecture &amp; Keyframe Gallery")
+        self.assertContains(r_imgs, "Required Technical Visuals")
 
         r_cards = l_client.get(f"/courses/{course.id}/?step=course_flashcards")
         self.assertEqual(r_cards.status_code, 200)

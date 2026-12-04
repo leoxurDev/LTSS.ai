@@ -5,7 +5,8 @@
 <div class="d-grid gap-3 gap-md-4"
      x-data="{
        tab: (new URLSearchParams(window.location.search).get('tab') === 'sop') ? 'sop' :
-            ((new URLSearchParams(window.location.search).get('tab') === 'revisions') ? 'revisions' : 'transcript'),
+            ((new URLSearchParams(window.location.search).get('tab') === 'frames') ? 'frames' :
+            ((new URLSearchParams(window.location.search).get('tab') === 'revisions') ? 'revisions' : 'transcript')),
        editTranscript: false,
        rawTranscriptMode: false,
        editSop: false,
@@ -331,15 +332,33 @@
 
       <!-- DB Compressed Keyframes Tab -->
       <section x-show="tab==='frames'" class="glass-panel">
-        <h5 class="fw-bold mb-3">Extracted Visual Keyframes (WebP+Zlib in DB)</h5>
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+          <h5 class="fw-bold mb-0">Required Technical Visuals (WebP+Zlib in DB)</h5>
+          {% if frames and perms.can_upload_video %}
+          <form method="post" action="/sessions/{{ session.id }}/prune-frames/">
+            {% csrf_token %}
+            <button type="submit" class="btn btn-sm btn-glass-ghost">
+              Prune Unreferenced / Filler Images
+            </button>
+          </form>
+          {% endif %}
+        </div>
         {% if frames %}
         <div class="adaptive-grid-cards">
           {% for fm in frames %}
           <div class="glass-panel p-2">
             <img src="/media/db/{{ fm.id }}/" alt="{{ fm.filename }}" class="w-100 rounded-3 mb-2" style="object-fit: cover;">
-            <div class="d-flex justify-content-between small text-muted-adaptive">
+            <div class="d-flex justify-content-between align-items-center small text-muted-adaptive">
               <span>{{ fm.filename }}</span>
-              <span class="text-success">{{ fm.savings_percent }}% saved</span>
+              <div class="d-flex align-items-center gap-1.5">
+                <span class="text-success">{{ fm.savings_percent }}% saved</span>
+                {% if perms.can_upload_video %}
+                <form method="post" action="/media/db/{{ fm.id }}/delete/" class="d-inline">
+                  {% csrf_token %}
+                  <button type="submit" class="btn btn-sm btn-glass-ghost text-danger py-0 px-1" title="Remove non-technical image">&times;</button>
+                </form>
+                {% endif %}
+              </div>
             </div>
           </div>
           {% endfor %}

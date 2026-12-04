@@ -15,23 +15,142 @@ _NON_CONCEPT_HEADINGS = (
     "book map",
     "monograph",
     "document control",
+    "document overview",
+    "plain-english summary",
+    "plain english summary",
+    "purpose",
+    "objective",
+    "scope",
+    "intended audience",
+    "audience",
+    "how to use",
+    "prerequisites",
     "sign-off",
     "sign off",
     "escalation contact",
     "revision history",
     "revision log",
     "knowledge transfer sign",
-    "appendix a",
+    "appendix",
     "approval",
+    "summary",
+    "conclusion",
+    "next steps",
+    "references",
+    "executive summary",
+)
+
+_CHATTER_FILLER_TOKENS = (
+    "hello everyone",
+    "welcome back",
+    "good morning",
+    "good afternoon",
+    "thank you for watching",
+    "like and subscribe",
+    "see you in the next",
 )
 
 
 def _is_conceptual_heading(heading: str) -> bool:
-    """Filter out Table of Contents and document metadata boilerplate when building flashcards."""
-    h = (heading or "").strip().lower()
+    """Filter out Table of Contents, Purpose/Overview templates, and metadata boilerplate."""
+    h = re.sub(r"^\d+(?:\.\d+)*[.):]?\s*", "", (heading or "")).strip().lower()
     if len(h) < 4:
         return False
     return not any(tok in h for tok in _NON_CONCEPT_HEADINGS)
+
+
+def is_valid_flashcard(card: Dict[str, Any]) -> bool:
+    """Reject boilerplate TOC/Purpose/Overview flashcards from both live and legacy caches."""
+    front = str((card or {}).get("front") or "").strip()
+    back = str((card or {}).get("back") or "").strip()
+    if not front or not back or len(back) < 10:
+        return False
+    low = front.lower()
+    if "what are the key operational points for:" in low:
+        inner = low.split("what are the key operational points for:", 1)[1].strip(" ?.")
+        if not _is_conceptual_heading(inner):
+            return False
+    for tok in ("book map", "table of contents", "document overview", "plain-english summary", "monograph"):
+        if tok in low:
+            return False
+    return _is_conceptual_heading(front)
+
+
+def extract_cited_media_ids_from_docs(workspace: Workspace) -> set:
+    """Collect media IDs explicitly referenced inside SOP and TUD technical documents."""
+    cited = set()
+    for doc in Document.objects.filter(
+        workspace=workspace, doc_type__in=["SOP", "TUD", "SUD"]
+    ):
+        for m in re.findall(r"/media/db/(\d+)/", doc.content or ""):
+            cited.add(int(m))
+    return cited
+
+
+def select_required_technical_frames(
+    sess: Session, cited_media_ids: set, limit: int = 6
+) -> List[Dict[str, Any]]:
+    """Return strictly required technical images (SOP/TUD cited first, then technical transcript alignments)."""
+    assets_qs = sess.media_assets.filter(asset_kind="frame")
+    assets_map = {fm.id: fm for fm in assets_qs}
+    if not assets_map:
+        return []
+
+    chosen_ids: List[int] = []
+    for mid in assets_map:
+        if mid in cited_media_ids:
+            chosen_ids.append(mid)
+
+    if not chosen_ids:
+        for seg in sess.transcript_segments.filter(frame_media__isnull=False):
+            if seg.frame_media_id in assets_map and seg.frame_media_id not in chosen_ids:
+                seg_low = (seg.text or "").lower()
+                if not any(tok in seg_low for tok in _CHATTER_FILLER_TOKENS):
+                    chosen_ids.append(seg.frame_media_id)
+
+    if not chosen_ids and not sess.transcript_segments.exists():
+        chosen_ids = list(assets_map.keys())[:2]
+
+    result: List[Dict[str, Any]] = []
+    for mid in chosen_ids[:limit]:
+        fm = assets_map[mid]
+        ts_str = format_seconds(fm.timestamp_seconds or 0)
+        result.append(
+            {
+                "media_id": fm.id,
+                "filename": fm.filename,
+                "timestamp": ts_str,
+                "session_id": sess.id,
+                "session_name": sess.name,
+                "caption": f"{sess.name} — Technical Diagram / Screen at {ts_str}",
+            }
+        )
+    return result
+
+
+def get_curated_visual_gallery(course: Course) -> List[Dict[str, Any]]:
+    """Return ONLY live, SOP/TUD-required or non-filler technical gallery images for a Course."""
+    from core.models import CompressedMedia
+
+    existing_frame_ids = set(
+        CompressedMedia.objects.filter(
+            session__workspace=course.workspace, asset_kind="frame"
+        ).values_list("id", flat=True)
+    )
+    if not existing_frame_ids:
+        return []
+    cited_ids = extract_cited_media_ids_from_docs(course.workspace)
+    curated: List[Dict[str, Any]] = []
+    seen_ids = set()
+    for g in (course.visual_gallery_json or []):
+        mid = g.get("media_id")
+        if mid and mid in existing_frame_ids and mid not in seen_ids:
+            if not cited_ids or mid in cited_ids:
+                seen_ids.add(mid)
+                curated.append(g)
+    if not cited_ids:
+        curated = curated[:6]
+    return curated
 
 
 def parse_minutes_from_duration(dur_str: str) -> int:
@@ -326,20 +445,13 @@ def build_and_freeze_course_snapshot(
     if not audio_overview or not audio_overview.get("chapters"):
         audio_overview = fallback_audio
 
+    cited_media_ids = extract_cited_media_ids_from_docs(workspace)
     visual_gallery: List[Dict[str, Any]] = []
+    session_frames_map: Dict[int, List[Dict[str, Any]]] = {}
     for sess in sessions:
-        for fm in sess.media_assets.filter(asset_kind="frame")[:8]:
-            ts_fmt = format_seconds(fm.timestamp_seconds or 0)
-            visual_gallery.append(
-                {
-                    "media_id": fm.id,
-                    "filename": fm.filename,
-                    "timestamp": ts_fmt,
-                    "session_id": sess.id,
-                    "session_name": sess.name,
-                    "caption": f"{sess.name} — Keyframe at {ts_fmt}",
-                }
-            )
+        curated = select_required_technical_frames(sess, cited_media_ids, limit=6)
+        session_frames_map[sess.id] = curated
+        visual_gallery.extend(curated)
 
     modules: List[Dict[str, Any]] = []
     total_minutes = 0
@@ -349,14 +461,7 @@ def build_and_freeze_course_snapshot(
         primary_media = sess.primary_media
         trans_doc = sess.documents.filter(doc_type="TRANSCRIPT").first()
         sop_doc = sess.documents.filter(doc_type="SOP").first()
-        frames = [
-            {
-                "media_id": fm.id,
-                "filename": fm.filename,
-                "timestamp": format_seconds(fm.timestamp_seconds or 0),
-            }
-            for fm in sess.media_assets.filter(asset_kind="frame")[:12]
-        ]
+        frames = session_frames_map.get(sess.id, [])
         bit_clips = _build_session_bit_clips(sess)
 
         if not (primary_media or sess.source_url or trans_doc or sop_doc):
@@ -444,9 +549,9 @@ def build_and_freeze_course_snapshot(
                 "section": "Study Studio (Audio, Visuals & Flashcards)",
                 "step_key": "course_audio_overview",
                 "kind": "audio_overview",
-                "kind_label": "Audio Overview",
+                "kind_label": "Audio Briefing",
                 "icon": "headphones",
-                "title": "Executive Podcast Audio Overview",
+                "title": "Executive Audio Briefing",
                 "subtitle": f"{len(audio_overview['chapters'])} Spoken Chapters",
                 "estimated_mins": est,
                 "audio_media_id": audio_media.id if audio_media else None,
@@ -460,10 +565,10 @@ def build_and_freeze_course_snapshot(
                 "section": "Study Studio (Audio, Visuals & Flashcards)",
                 "step_key": "course_visual_gallery",
                 "kind": "images_gallery",
-                "kind_label": "Visual Gallery",
+                "kind_label": "Required Visuals",
                 "icon": "images",
-                "title": "Architecture & Keyframe Gallery",
-                "subtitle": f"{len(visual_gallery)} Captured Screenshots",
+                "title": "Required Technical Visuals",
+                "subtitle": f"{len(visual_gallery)} Curated Diagrams & Screenshots",
                 "estimated_mins": 5,
             }
         )
@@ -477,7 +582,7 @@ def build_and_freeze_course_snapshot(
                 "kind": "flashcards",
                 "kind_label": "Flashcards Deck",
                 "icon": "layers",
-                "title": f"Active Recall Flashcards ({len(flashcards)} Cards)",
+                "title": "Active Recall Flashcards",
                 "subtitle": "Interactive 3D concept & command flip cards",
                 "estimated_mins": 6,
             }
@@ -614,18 +719,27 @@ def _normalize_snapshot_to_unified_lessons(snapshot: List[Dict[str, Any]]) -> Li
 def hydrate_frozen_course_modules(
     course: Course, user=None
 ) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
-    """Read frozen curriculum modules ONLY from Course.curriculum_snapshot (never leaking unpublished Workspace edits)."""
-    from core.models import Assessment, AssessmentAttempt, Document, Session
+    """Read frozen curriculum modules ONLY from Course.curriculum_snapshot (filtering deleted/unwanted frames)."""
+    from core.models import Assessment, AssessmentAttempt, CompressedMedia, Document, Session
 
     snapshot = _normalize_snapshot_to_unified_lessons(list(course.curriculum_snapshot or []))
+    valid_cards = [c for c in (course.flashcards_json or []) if is_valid_flashcard(c)]
+    existing_frame_ids = set(
+        CompressedMedia.objects.filter(
+            session__workspace=course.workspace, asset_kind="frame"
+        ).values_list("id", flat=True)
+    )
+    cited_ids = extract_cited_media_ids_from_docs(course.workspace)
+    curated_gallery = get_curated_visual_gallery(course)
+
     stats = {
         "videos": 0,
         "transcripts": 0,
         "sops": 0,
         "tud": 0,
         "assessments": 0,
-        "flashcards": len(course.flashcards_json or []),
-        "images": len(course.visual_gallery_json or []),
+        "flashcards": len(valid_cards) or len(course.flashcards_json or []),
+        "images": len(curated_gallery),
         "has_audio_overview": bool((course.audio_overview_script or {}).get("chapters")),
         "total_minutes": course.estimated_minutes,
     }
@@ -647,11 +761,19 @@ def hydrate_frozen_course_modules(
     assess_by_id = {a.id: a for a in Assessment.objects.filter(id__in=assess_ids)}
 
     modules: List[Dict[str, Any]] = []
-    for idx, raw in enumerate(snapshot, start=1):
+    for raw in snapshot:
         mod = dict(raw)
-        mod["index"] = idx
-        mod["total"] = len(snapshot)
         kind = mod.get("kind")
+
+        if kind == "images_gallery":
+            if not curated_gallery:
+                continue
+            mod["title"] = "Required Technical Visuals"
+            mod["subtitle"] = f"{len(curated_gallery)} Curated Diagrams & Screenshots"
+        elif kind == "audio_overview":
+            mod["title"] = "Executive Audio Briefing"
+        elif kind == "flashcards":
+            mod["title"] = "Active Recall Flashcards"
 
         if kind == "lesson":
             if mod.get("media_id") or mod.get("source_url"):
@@ -660,9 +782,19 @@ def hydrate_frozen_course_modules(
                 stats["transcripts"] += 1
             if mod.get("sop_doc_id"):
                 stats["sops"] += 1
+            mod["frames"] = [
+                fm for fm in (mod.get("frames") or [])
+                if fm.get("media_id") in existing_frame_ids
+                and (not cited_ids or fm.get("media_id") in cited_ids)
+            ]
             mod["session"] = sessions_by_id.get(mod.get("session_id"))
         elif kind == "video":
             stats["videos"] += 1
+            mod["frames"] = [
+                fm for fm in (mod.get("frames") or [])
+                if fm.get("media_id") in existing_frame_ids
+                and (not cited_ids or fm.get("media_id") in cited_ids)
+            ]
             mod["session"] = sessions_by_id.get(mod.get("session_id"))
         elif kind in ("transcript", "sop", "tud"):
             if kind == "tud":
@@ -687,6 +819,10 @@ def hydrate_frozen_course_modules(
             mod["passed"] = has_passed
 
         modules.append(mod)
+
+    for idx, mod in enumerate(modules, start=1):
+        mod["index"] = idx
+        mod["total"] = len(modules)
 
     return modules, stats
 

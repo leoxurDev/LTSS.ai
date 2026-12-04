@@ -428,6 +428,28 @@ def materialize_session_video_temp(session: Session):
                 pass
 
 
+def is_technical_visual_frame(frame) -> bool:
+    """Reject dark/blank transitions and blurry talking-head frames; keep diagrams, UI, code, slides."""
+    if frame is None or getattr(frame, "size", 0) == 0:
+        return False
+    gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY) if len(frame.shape) == 3 else frame
+    mean_luma = float(np.mean(gray))
+    std_luma = float(np.std(gray))
+    # Skip dead-black / blank wash screens
+    if mean_luma < 14.0 or std_luma < 9.5:
+        return False
+
+    small = cv2.resize(gray, (320, 180), interpolation=cv2.INTER_AREA)
+    lap_var = float(cv2.Laplacian(small, cv2.CV_64F).var())
+    edges = cv2.Canny(small, 70, 170)
+    edge_density = float(np.count_nonzero(edges)) / float(edges.size)
+
+    # Keep sharp text/UI/diagrams/slides OR clean high-contrast geometric graphics
+    if edge_density < 0.005 and lap_var < 18.0:
+        return False
+    return True
+
+
 def extract_and_compress_frames_to_db(
     session: Session,
     video_path: str,
@@ -478,6 +500,9 @@ def extract_and_compress_frames_to_db(
                 is_duplicate = True
 
         if not is_duplicate:
+            if not is_technical_visual_frame(frame):
+                current_sec += step
+                continue
             h, w = frame.shape[:2]
             if w > 1280:
                 frame_to_save = cv2.resize(frame, (1280, int(h * (1280 / w))), interpolation=cv2.INTER_AREA)

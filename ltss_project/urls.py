@@ -55,9 +55,11 @@ urlpatterns = [
     path("sessions/<int:session_id>/progress/", views.session_progress, name="session_progress"),
     path("sessions/<int:session_id>/generate-sop/", views.generate_session_sop, name="generate_session_sop"),
     path("sessions/<int:session_id>/enrich-sop/", views.enrich_session_sop, name="enrich_session_sop"),
+    path("sessions/<int:session_id>/prune-frames/", views.prune_session_unreferenced_frames, name="prune_session_frames"),
     path("sessions/<int:session_id>/delete/", views.delete_session, name="delete_session"),
-    # Compressed DB Media Streaming (Video + Frames)
+    # Compressed DB Media Streaming & Curation (Video + Frames)
     path("media/db/<int:media_id>/", views.serve_compressed_media, name="serve_compressed_media"),
+    path("media/db/<int:media_id>/delete/", views.delete_compressed_media, name="delete_compressed_media"),
     # Document Actions (Edit, Copilot, Export, SME Approval)
     path("documents/<int:doc_id>/update/", views.update_document, name="update_document"),
     path("documents/<int:doc_id>/copilot/", views.copilot_edit_document, name="copilot_edit_document"),

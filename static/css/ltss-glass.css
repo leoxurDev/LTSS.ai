@@ -646,3 +646,21 @@ html[data-theme="dark"] .btn-close {
   from { height: 5px; }
   to { height: 20px; }
 }
+
+/* Fractional Spacing Polyfills (Complement Bootstrap 5 utilities cleanly) */
+.p-2\.5 { padding: 0.625rem !important; }
+.p-3\.5 { padding: 0.875rem !important; }
+.px-1\.5 { padding-left: 0.375rem !important; padding-right: 0.375rem !important; }
+.px-2\.5 { padding-left: 0.625rem !important; padding-right: 0.625rem !important; }
+.py-0\.5 { padding-top: 0.125rem !important; padding-bottom: 0.125rem !important; }
+.py-1\.5 { padding-top: 0.375rem !important; padding-bottom: 0.375rem !important; }
+.py-2\.5 { padding-top: 0.625rem !important; padding-bottom: 0.625rem !important; }
+.pt-1\.5 { padding-top: 0.375rem !important; }
+.pt-2\.5 { padding-top: 0.625rem !important; }
+.pb-1\.5 { padding-bottom: 0.375rem !important; }
+.pb-2\.5 { padding-bottom: 0.625rem !important; }
+.mt-0\.5 { margin-top: 0.125rem !important; }
+.mb-1\.5 { margin-bottom: 0.375rem !important; }
+.mb-2\.5 { margin-bottom: 0.625rem !important; }
+.gap-1\.5 { gap: 0.375rem !important; }
+.gap-2\.5 { gap: 0.625rem !important; }

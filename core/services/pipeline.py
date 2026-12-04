@@ -241,6 +241,7 @@ def execute_ai_pipeline(session_id: int):
 
         TranscriptSegment.objects.filter(session=sess).delete()
         last_img_path = None
+        used_frame_ids = set()
         for idx, seg in enumerate(transcript_segments):
             ts_sec = float(seg.get("timestamp_seconds", 0.0))
             ts_fmt = seg.get("timestamp_formatted", format_seconds(ts_sec))
@@ -250,8 +251,24 @@ def execute_ai_pipeline(session_id: int):
             matched_img = None
             matched_media_id = None
             vis_lower = str(seg.get("visual_summary", "")).lower()
-            is_cutaway = any(tok in vis_lower for tok in ("b-roll", "cutaway", "meme", "reaction clip"))
-            if frames and not is_cutaway:
+            is_non_technical = any(
+                tok in vis_lower
+                for tok in (
+                    "b-roll",
+                    "cutaway",
+                    "meme",
+                    "reaction clip",
+                    "talking head",
+                    "webcam",
+                    "speaker camera",
+                    "speaker face",
+                    "intro logo",
+                    "outro",
+                    "title bumper",
+                    "off-topic",
+                )
+            )
+            if frames and not is_non_technical:
                 candidates = [f for f in frames if abs(f["timestamp_seconds"] - ts_sec) <= 20.0]
                 if candidates:
                     closest = min(candidates, key=lambda f: abs(f["timestamp_seconds"] - ts_sec))
@@ -259,6 +276,8 @@ def execute_ai_pipeline(session_id: int):
                         matched_img = closest["image_path"]
                         matched_media_id = closest["media_id"]
                         last_img_path = matched_img
+                        if matched_media_id:
+                            used_frame_ids.add(matched_media_id)
 
             TranscriptSegment.objects.create(
                 session=sess,
@@ -270,6 +289,13 @@ def execute_ai_pipeline(session_id: int):
                 image_path=matched_img or "",
                 order_idx=idx,
             )
+
+        # Remove unwanted/unreferenced filler screenshots so only required technical visuals stay in DB
+        if used_frame_ids:
+            CompressedMedia.objects.filter(session=sess, asset_kind="frame").exclude(
+                id__in=used_frame_ids
+            ).delete()
+            frames = [f for f in frames if f.get("media_id") in used_frame_ids]
 
         set_processing_progress(
             session_id,
