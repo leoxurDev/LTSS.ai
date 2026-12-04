@@ -417,7 +417,9 @@
           </div>
           <div x-show="src==='manual_upload'">
             <label class="form-label small fw-semibold">Video / Audio File</label>
-            <input type="file" name="media_file" accept="video/*,audio/*" class="form-control glass-input">
+            <input type="file" name="media_file" accept="video/*,audio/*" class="form-control glass-input"
+                   onchange="if(this.files[0] && this.files[0].size >= 786432000){ alert('Video file exceeds the strict under-750 MB upload limit. Please select a file under 750 MB.'); this.value=''; }">
+            <div class="form-text text-muted-adaptive">Under <strong>750 MB</strong> required. Recordings over <strong>1 hour</strong> automatically split into Part 1, Part 2, etc.</div>
           </div>
           <div x-show="src!=='manual_upload'">
             <label class="form-label small fw-semibold">Video Link / URL</label>

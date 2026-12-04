@@ -34,10 +34,14 @@ urlpatterns = [
     path("assessments/<int:assessment_id>/answer-key/", views.assessment_answer_key_view, name="assessment_answer_key"),
     path("assessments/<int:assessment_id>/answer-key/export/<str:fmt>/", views.export_assessment_answer_key, name="export_answer_key"),
     path("assessments/<int:assessment_id>/delete/", views.delete_assessment_view, name="delete_assessment"),
-    # Dedicated Learner Course Academy & Completion Certificates
+    # Dedicated Learner Course Academy, Snapshot Sync, Tracking & Completion Certificates
     path("courses/", views.courses_catalog_view, name="courses_catalog"),
+    path("courses/tracking/", views.course_tracking_view, name="course_tracking"),
+    path("courses/assignments/<int:assignment_id>/delete/", views.delete_course_assignment_view, name="delete_course_assignment"),
     path("workspaces/<int:workspace_id>/course/sync/", views.sync_workspace_course_view, name="sync_workspace_course"),
     path("courses/<int:course_id>/", views.course_player_view, name="course_player"),
+    path("courses/<int:course_id>/update-latest/", views.publish_latest_course_data_view, name="publish_latest_course_data"),
+    path("courses/<int:course_id>/assign/", views.assign_course_view, name="assign_course"),
     path("courses/<int:course_id>/step/complete/", views.complete_course_step_view, name="complete_course_step"),
     path("courses/<int:course_id>/certificate/", views.course_certificate_view, name="course_certificate"),
     path("courses/<int:course_id>/certificate/pdf/", views.export_course_certificate_pdf, name="export_course_certificate_pdf"),

@@ -92,9 +92,10 @@ LOGIN_URL = "/login/"
 LOGIN_REDIRECT_URL = "/"
 LOGOUT_REDIRECT_URL = "/login/"
 
-# Allow larger direct video uploads before streaming/compressing into DB
-DATA_UPLOAD_MAX_MEMORY_SIZE = 524288000  # 500 MB
-FILE_UPLOAD_MAX_MEMORY_SIZE = 524288000  # 500 MB
+# Video upload size limit strictly under 750 MB (streamed cleanly via temp files above 10 MB)
+MAX_VIDEO_UPLOAD_BYTES = 750 * 1024 * 1024  # 786,432,000 bytes (750 MB)
+DATA_UPLOAD_MAX_MEMORY_SIZE = MAX_VIDEO_UPLOAD_BYTES
+FILE_UPLOAD_MAX_MEMORY_SIZE = 10 * 1024 * 1024  # 10 MB memory threshold before spilling to temp file
 
 TEMP_MEDIA_ROOT = BASE_DIR / "tmp_media"
 os.makedirs(TEMP_MEDIA_ROOT, exist_ok=True)

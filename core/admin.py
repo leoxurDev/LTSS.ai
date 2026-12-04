@@ -8,6 +8,7 @@ from core.models import (
     AssessmentAttempt,
     CompressedMedia,
     Course,
+    CourseAssignment,
     CourseCertificate,
     CourseProgress,
     Document,
@@ -205,3 +206,10 @@ class CourseCertificateAdmin(admin.ModelAdmin):
     list_display = ("certificate_code", "user", "course", "score_percent", "issued_at")
     list_filter = ("course",)
     search_fields = ("certificate_code", "user__username", "course__title")
+
+
+@admin.register(CourseAssignment)
+class CourseAssignmentAdmin(admin.ModelAdmin):
+    list_display = ("id", "course", "assignee", "is_mandatory", "due_at", "completed_at", "assigned_by")
+    list_filter = ("is_mandatory", "course")
+    search_fields = ("course__title", "assignee__username", "assigned_by__username")

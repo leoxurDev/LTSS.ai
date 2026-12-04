@@ -64,6 +64,13 @@
             <span>{% if perms.is_learner %}My Courses{% else %}Courses{% endif %}</span>
           </a>
 
+          {% if perms.can_track_courses %}
+          <a href="/courses/tracking/" class="btn btn-sm btn-glass-ghost d-inline-flex align-items-center gap-2">
+            <i data-lucide="clipboard-check" style="width: 14px; height: 14px;"></i>
+            <span>Mandatory Tracking</span>
+          </a>
+          {% endif %}
+
           {% if perms.can_manage_settings %}
           <a href="/settings/" class="btn btn-sm btn-glass-ghost d-inline-flex align-items-center gap-2">
             <i data-lucide="sliders-horizontal" style="width: 14px; height: 14px;"></i>

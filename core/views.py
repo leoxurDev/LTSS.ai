@@ -60,6 +60,7 @@ from core.models import (
     AssessmentAttempt,
     CompressedMedia,
     Course,
+    CourseAssignment,
     CourseCertificate,
     CourseProgress,
     Document,
@@ -77,9 +78,17 @@ from core.permissions import (
     get_user_role,
     require_permission,
 )
+from core.services.course_builder import (
+    build_and_freeze_course_snapshot,
+    get_course_pending_updates,
+    hydrate_frozen_course_modules,
+)
 from core.services.media_compression import (
+    MAX_UPLOAD_BYTES,
     compress_and_store_video,
+    compress_and_store_video_with_auto_split,
     decompress_media_bytes,
+    validate_media_size_under_limit,
 )
 from core.services.pipeline import (
     PROCESSING_PROGRESS,
@@ -275,6 +284,18 @@ def workspace_detail(request, workspace_id: int):
         for th in workspace.chat_threads.filter(user=request.user).prefetch_related("messages").order_by("-updated_at", "-id")[:30]
     ]
 
+    workspace_course = Course.objects.filter(workspace=workspace).first()
+    course_pending_updates = (
+        get_course_pending_updates(workspace_course)
+        if workspace_course
+        else {"has_updates": False, "changes": [], "summary": ""}
+    )
+    assignable_users = (
+        User.objects.filter(is_active=True)
+        .select_related("profile")
+        .order_by("first_name", "username")
+    )
+
     return render(
         request,
         "core/workspace_detail.html",
@@ -286,7 +307,9 @@ def workspace_detail(request, workspace_id: int):
             "revisions": revisions,
             "latest_approval": latest_approval,
             "assessment_rows": assessment_rows,
-            "workspace_course": Course.objects.filter(workspace=workspace).first(),
+            "workspace_course": workspace_course,
+            "course_pending_updates": course_pending_updates,
+            "assignable_users": assignable_users,
             "chat_threads": chat_threads,
             "ws_storage": {
                 "orig_mb": round(orig_b / (1024 * 1024), 2),
@@ -505,14 +528,15 @@ def _background_ingest_worker(
             return
 
         if source_type == "manual_upload" and tmp_path:
+            validate_media_size_under_limit(os.path.getsize(tmp_path), filename)
             set_processing_progress(
                 session_id,
                 1,
-                "Compressing Video into DB",
-                f"Compressing {filename} via FFmpeg H.264 / zlib into database...",
+                "Compressing & Checking Video Parts",
+                f"Checking duration (auto-splitting >1h into parts) & compressing {filename}...",
                 45,
             )
-            compress_and_store_video(
+            compress_and_store_video_with_auto_split(
                 sess, tmp_path, filename, mime_type=mime_type, delete_source=True
             )
         elif source_type == "gdrive" and source_url:
@@ -533,10 +557,13 @@ def _background_ingest_worker(
                 if os.path.exists(dl_path):
                     os.remove(dl_path)
                 return
-            set_processing_progress(
-                session_id, 2, "Compressing Video into DB", "FFmpeg H.264 compressing video into DB...", 65
+            validate_media_size_under_limit(
+                os.path.getsize(dl_path), f"session_{session_id}_gdrive.mp4"
             )
-            compress_and_store_video(
+            set_processing_progress(
+                session_id, 2, "Compressing Video into DB", "FFmpeg H.264 compressing video into DB (auto-splitting >1h)...", 65
+            )
+            compress_and_store_video_with_auto_split(
                 sess, dl_path, f"session_{session_id}_gdrive.mp4", delete_source=True
             )
         elif source_type in ("url", "sharepoint") and source_url:
@@ -552,6 +579,7 @@ def _background_ingest_worker(
                 if saved_path and os.path.exists(saved_path):
                     os.remove(saved_path)
                 return
+            validate_media_size_under_limit(os.path.getsize(saved_path), file_name)
             if dur_sec > 0:
                 Session.objects.filter(id=session_id).update(duration=format_seconds(dur_sec))
                 sess.duration = format_seconds(dur_sec)
@@ -559,10 +587,16 @@ def _background_ingest_worker(
                 session_id,
                 2,
                 "Compressing Video into DB",
-                f"Transcoding {file_name} with FFmpeg H.264 into compressed DB storage...",
+                f"Checking >1h split & transcoding {file_name} with FFmpeg H.264...",
                 65,
             )
-            compress_and_store_video(sess, saved_path, file_name, delete_source=True)
+            compress_and_store_video_with_auto_split(
+                sess,
+                saved_path,
+                file_name,
+                delete_source=True,
+                known_duration_seconds=dur_sec,
+            )
 
         if Session.objects.filter(id=session_id).exists():
             set_processing_progress(
@@ -605,6 +639,7 @@ def _ingest_media_into_session(
     sess.error_message = ""
 
     if source_type == "manual_upload" and uploaded_file:
+        validate_media_size_under_limit(uploaded_file.size, uploaded_file.name)
         ext = os.path.splitext(uploaded_file.name)[1] or ".mp4"
         fd, tmp_path = tempfile.mkstemp(suffix=ext, prefix=f"ltss_up_{sess.id}_")
         os.close(fd)
@@ -613,7 +648,7 @@ def _ingest_media_into_session(
                 f.write(chunk)
 
         if os.path.getsize(tmp_path) <= 5 * 1024 * 1024:
-            compress_and_store_video(
+            compress_and_store_video_with_auto_split(
                 sess,
                 tmp_path,
                 uploaded_file.name,
@@ -1871,207 +1906,40 @@ def delete_assessment_view(request, assessment_id: int):
     return redirect(f"/workspaces/{ws_id}/?tab=assessments")
 
 
-# ==================== LEARNER COURSE PORTAL & COMPLETION CERTIFICATES ==================== #
-
-
-def _parse_minutes_from_duration(dur_str: str) -> int:
-    """Parse durations like '14:33', '1:02:10', or '25 mins' into rounded minutes."""
-    txt = (dur_str or "").strip()
-    if ":" in txt:
-        parts = [p.strip() for p in txt.split(":") if p.strip().isdigit()]
-        if len(parts) == 2:
-            return max(1, int(parts[0]) + (1 if int(parts[1]) >= 30 else 0))
-        if len(parts) == 3:
-            return max(1, int(parts[0]) * 60 + int(parts[1]))
-    m = re.search(r"(\d+)", txt)
-    if m:
-        return max(1, int(m.group(1)))
-    return 10
-
-
-def _build_course_modules(workspace: Workspace, user=None):
-    """Build ordered step-by-step course curriculum from workspace videos, transcripts, SOPs, TUD, and assessments."""
-    modules = []
-    stats = {
-        "videos": 0,
-        "transcripts": 0,
-        "sops": 0,
-        "tud": 0,
-        "assessments": 0,
-        "total_minutes": 0,
-    }
-
-    sessions = list(
-        workspace.sessions.prefetch_related("documents", "media_assets").order_by(
-            "created_at", "id"
-        )
-    )
-    for sess_idx, sess in enumerate(sessions, start=1):
-        primary_media = sess.primary_media
-        frames = list(sess.media_assets.filter(asset_kind="frame")[:12])
-        if primary_media or sess.source_url:
-            mins = _parse_minutes_from_duration(sess.duration)
-            stats["videos"] += 1
-            stats["total_minutes"] += mins
-            modules.append(
-                {
-                    "step_key": f"sess_{sess.id}_video",
-                    "kind": "video",
-                    "kind_label": "Video Lesson",
-                    "icon": "play-circle",
-                    "title": f"Lesson {sess_idx}: {sess.name}",
-                    "subtitle": f"SME: {sess.sme_name or 'Engineering SME'} • {sess.duration or f'{mins} min'}",
-                    "estimated_mins": mins,
-                    "session": sess,
-                    "media_id": primary_media.id if primary_media else None,
-                    "frames": frames,
-                    "document": None,
-                    "assessment": None,
-                    "latest_attempt": None,
-                    "passed": False,
-                }
-            )
-
-        trans_doc = sess.documents.filter(doc_type="TRANSCRIPT").first()
-        if trans_doc:
-            stats["transcripts"] += 1
-            stats["total_minutes"] += 8
-            modules.append(
-                {
-                    "step_key": f"sess_{sess.id}_transcript",
-                    "kind": "transcript",
-                    "kind_label": "Master Transcript",
-                    "icon": "file-text",
-                    "title": f"Transcript: {sess.name}",
-                    "subtitle": f"Complete annotated session transcript (v{trans_doc.version})",
-                    "estimated_mins": 8,
-                    "session": sess,
-                    "media_id": None,
-                    "frames": [],
-                    "document": trans_doc,
-                    "assessment": None,
-                    "latest_attempt": None,
-                    "passed": False,
-                }
-            )
-
-        sop_doc = sess.documents.filter(doc_type="SOP").first()
-        if sop_doc:
-            stats["sops"] += 1
-            stats["total_minutes"] += 10
-            modules.append(
-                {
-                    "step_key": f"sess_{sess.id}_sop",
-                    "kind": "sop",
-                    "kind_label": "Technical SOP",
-                    "icon": "clipboard-list",
-                    "title": f"Technical SOP: {sess.name}",
-                    "subtitle": f"Step-by-step Standard Operating Procedure (v{sop_doc.version})",
-                    "estimated_mins": 10,
-                    "session": sess,
-                    "media_id": None,
-                    "frames": [],
-                    "document": sop_doc,
-                    "assessment": None,
-                    "latest_attempt": None,
-                    "passed": False,
-                }
-            )
-
-    tud_doc = (
-        workspace.documents.filter(doc_type__in=["TUD", "SUD"], session__isnull=True)
-        .order_by("-version", "-id")
-        .first()
-    )
-    if tud_doc:
-        stats["tud"] += 1
-        stats["total_minutes"] += 15
-        modules.append(
-            {
-                "step_key": f"ws_tud_{tud_doc.id}",
-                "kind": "tud",
-                "kind_label": "Technical Understanding Book (TUD)",
-                "icon": "book-open",
-                "title": f"Architecture Book: {workspace.name}",
-                "subtitle": f"Consolidated technical manual & Mermaid workflows (v{tud_doc.version})",
-                "estimated_mins": 15,
-                "session": None,
-                "media_id": None,
-                "frames": [],
-                "document": tud_doc,
-                "assessment": None,
-                "latest_attempt": None,
-                "passed": False,
-            }
-        )
-
-    assessments = list(workspace.assessments.order_by("created_at", "id"))
-    for assess in assessments:
-        stats["assessments"] += 1
-        mins = max(10, assess.question_count * 2)
-        stats["total_minutes"] += mins
-        latest = None
-        has_passed = False
-        if user and getattr(user, "is_authenticated", False):
-            latest = AssessmentAttempt.objects.filter(
-                assessment=assess, user=user
-            ).first()
-            has_passed = AssessmentAttempt.objects.filter(
-                assessment=assess, user=user, passed=True
-            ).exists()
-        modules.append(
-            {
-                "step_key": f"assess_{assess.id}",
-                "kind": "assessment",
-                "kind_label": "Certification Assessment",
-                "icon": "award",
-                "title": assess.title,
-                "subtitle": f"{assess.question_count} Questions • {assess.pass_percentage}% Required to Earn Certificate",
-                "estimated_mins": mins,
-                "session": None,
-                "media_id": None,
-                "frames": [],
-                "document": None,
-                "assessment": assess,
-                "latest_attempt": latest,
-                "passed": has_passed,
-            }
-        )
-
-    for idx, mod in enumerate(modules, start=1):
-        mod["index"] = idx
-        mod["total"] = len(modules)
-    return modules, stats
+# ==================== LEARNER COURSE PORTAL, SNAPSHOTS, TRACKING & CERTIFICATES ==================== #
 
 
 def _ensure_workspace_course(workspace: Workspace, created_by=None) -> Course:
-    """Create or refresh course metadata for a workspace."""
-    _, stats = _build_course_modules(workspace)
+    """Create initial frozen Course snapshot for a workspace without overwriting later workspace changes silently."""
     course = Course.objects.filter(workspace=workspace).first()
-    est_mins = max(10, stats["total_minutes"])
     if course:
-        if course.estimated_minutes != est_mins:
-            course.estimated_minutes = est_mins
-            course.save(update_fields=["estimated_minutes", "updated_at"])
+        if not course.snapshot_updated_at and not course.curriculum_snapshot:
+            return build_and_freeze_course_snapshot(
+                course, updated_by=created_by, use_ai_study_assets=False
+            )
         return course
+
     desc = (
         workspace.description.strip()
         if workspace.description and workspace.description.strip()
-        else f"Complete guided course for {workspace.name} covering video walkthroughs, transcripts, Technical SOPs, TUD book, and certification exam."
+        else f"Complete guided course for {workspace.name} covering video lessons, bite clips, visual gallery, audio overview, flashcards, SOPs, TUD book, and certification exam."
     )
-    return Course.objects.create(
+    course = Course.objects.create(
         workspace=workspace,
         title=f"{workspace.name} — Mastery Course",
         description=desc,
         domain=workspace.domain or "General Enterprise",
-        estimated_minutes=est_mins,
+        estimated_minutes=30,
         is_published=True,
         created_by=created_by or workspace.created_by,
+    )
+    return build_and_freeze_course_snapshot(
+        course, updated_by=created_by or workspace.created_by, use_ai_study_assets=False
     )
 
 
 def _auto_sync_workspace_courses(user=None):
-    """Ensure every populated workspace is represented in the Course Academy catalog."""
+    """Ensure every populated workspace has an initial Course snapshot (never mutates existing courses silently)."""
     existing_ws_ids = set(Course.objects.values_list("workspace_id", flat=True))
     for ws in Workspace.objects.all():
         has_content = (
@@ -2081,12 +1949,18 @@ def _auto_sync_workspace_courses(user=None):
         )
         if has_content and ws.id not in existing_ws_ids:
             _ensure_workspace_course(ws, created_by=user)
+        elif ws.id in existing_ws_ids:
+            existing_c = Course.objects.filter(workspace=ws).first()
+            if existing_c and not existing_c.snapshot_updated_at and not existing_c.curriculum_snapshot:
+                build_and_freeze_course_snapshot(
+                    existing_c, updated_by=user, use_ai_study_assets=False
+                )
 
 
 def _issue_course_certificate_for_attempt(
     course: Course, user, attempt: AssessmentAttempt
 ) -> CourseCertificate:
-    """Unlock or upgrade a persisted completion certificate once an assessment is passed."""
+    """Unlock or upgrade a persisted completion certificate and mark mandatory assignments complete."""
     cert = CourseCertificate.objects.filter(course=course, user=user).first()
     if cert:
         if attempt.score_percent >= cert.score_percent:
@@ -2111,7 +1985,47 @@ def _issue_course_certificate_for_attempt(
         prog.completed_steps = done_list
         prog.current_step = step_key
         prog.save(update_fields=["completed_steps", "current_step", "updated_at"])
+
+    CourseAssignment.objects.filter(
+        course=course, assignee=user, completed_at__isnull=True
+    ).update(completed_at=timezone.now())
     return cert
+
+
+def _build_assignment_status(assignment: CourseAssignment, progress_pct: int, cert) -> dict:
+    """Compute human-friendly status and due countdown for mandatory/assigned courses."""
+    now = timezone.now()
+    if cert or assignment.completed_at:
+        return {
+            "state": "completed",
+            "label": "Completed",
+            "badge_class": "bg-success text-white",
+            "is_overdue": False,
+        }
+    if now > assignment.due_at:
+        delta = now - assignment.due_at
+        overdue_days = max(1, delta.days) if delta.days > 0 else 0
+        due_txt = f"Overdue ({overdue_days}d)" if overdue_days else "Overdue"
+        return {
+            "state": "overdue",
+            "label": due_txt,
+            "badge_class": "bg-danger text-white",
+            "is_overdue": True,
+        }
+    days_left = max(0, (assignment.due_at - now).days)
+    if progress_pct > 0:
+        return {
+            "state": "in_progress",
+            "label": f"In Progress • {days_left}d left",
+            "badge_class": "bg-warning text-dark",
+            "is_overdue": False,
+        }
+    return {
+        "state": "pending",
+        "label": f"Assigned • Due in {days_left}d",
+        "badge_class": "bg-primary text-white",
+        "is_overdue": False,
+    }
 
 
 @login_required
@@ -2122,13 +2036,11 @@ def courses_catalog_view(request):
     domain_filter = (request.GET.get("domain") or "").strip()
     status_filter = (request.GET.get("filter") or "all").strip()
 
-    qs = Course.objects.select_related("workspace").all()
+    qs = Course.objects.select_related("workspace", "snapshot_updated_by").all()
     if not perms.get("can_publish_course"):
         qs = qs.filter(is_published=True)
 
-    all_domains = sorted(
-        {c.domain for c in qs if c.domain}
-    )
+    all_domains = sorted({c.domain for c in qs if c.domain})
 
     if q:
         qs = qs.filter(
@@ -2148,16 +2060,15 @@ def courses_catalog_view(request):
         c.course_id: c
         for c in CourseCertificate.objects.filter(user=request.user)
     }
+    assignment_map = {
+        a.course_id: a
+        for a in CourseAssignment.objects.filter(assignee=request.user).select_related("assigned_by")
+    }
 
+    mandatory_summary = {"total": 0, "completed": 0, "overdue": 0, "pending": 0}
     course_cards = []
     for course in qs:
-        modules, stats = _build_course_modules(course.workspace, user=request.user)
-        # Ensure estimated_minutes reflects newly added SOP/TUD/assessments cleanly
-        computed_mins = max(5, stats["total_minutes"])
-        if stats["total_minutes"] > 0 and course.estimated_minutes != computed_mins:
-            course.estimated_minutes = computed_mins
-            course.save(update_fields=["estimated_minutes", "updated_at"])
-
+        modules, stats = hydrate_frozen_course_modules(course, user=request.user)
         prog = progress_map.get(course.id)
         done_set = set(prog.completed_steps or []) if prog else set()
         for m in modules:
@@ -2168,10 +2079,31 @@ def courses_catalog_view(request):
         pct = int(round((done_count / total_steps) * 100)) if total_steps > 0 else 0
 
         cert = cert_map.get(course.id)
+        assignment = assignment_map.get(course.id)
+        assign_status = (
+            _build_assignment_status(assignment, pct, cert) if assignment else None
+        )
+        if assignment and assignment.is_mandatory:
+            mandatory_summary["total"] += 1
+            if assign_status["state"] == "completed":
+                mandatory_summary["completed"] += 1
+            elif assign_status["is_overdue"]:
+                mandatory_summary["overdue"] += 1
+            else:
+                mandatory_summary["pending"] += 1
+
         if status_filter == "certified" and not cert:
             continue
         if status_filter == "in_progress" and (pct == 0 or cert):
             continue
+        if status_filter == "mandatory" and not (assignment and assignment.is_mandatory):
+            continue
+
+        pending_updates = (
+            get_course_pending_updates(course)
+            if perms.get("can_publish_course")
+            else {"has_updates": False, "changes": [], "summary": ""}
+        )
 
         course_cards.append(
             {
@@ -2181,8 +2113,26 @@ def courses_catalog_view(request):
                 "completed_steps": done_count,
                 "progress_percent": pct,
                 "certificate": cert,
+                "assignment": assignment,
+                "assign_status": assign_status,
+                "pending_updates": pending_updates,
             }
         )
+
+    course_cards.sort(
+        key=lambda row: (
+            0 if (row["assign_status"] and row["assign_status"]["is_overdue"]) else (
+                1 if (row["assignment"] and row["assignment"].is_mandatory and row["assign_status"]["state"] != "completed") else 2
+            ),
+            -row["course"].id,
+        )
+    )
+
+    assignable_users = (
+        User.objects.filter(is_active=True).select_related("profile").order_by("first_name", "username")
+        if perms.get("can_assign_courses")
+        else []
+    )
 
     return render(
         request,
@@ -2194,6 +2144,8 @@ def courses_catalog_view(request):
             "status_filter": status_filter,
             "all_domains": all_domains,
             "total_certificates": len(cert_map),
+            "mandatory_summary": mandatory_summary,
+            "assignable_users": assignable_users,
         },
     )
 
@@ -2202,6 +2154,7 @@ def courses_catalog_view(request):
 @require_permission("can_publish_course")
 def sync_workspace_course_view(request, workspace_id: int):
     workspace = get_object_or_404(Workspace, id=workspace_id)
+    existed = Course.objects.filter(workspace=workspace).exists()
     course = _ensure_workspace_course(workspace, created_by=request.user)
     title = (request.POST.get("title") or "").strip()
     description = (request.POST.get("description") or "").strip()
@@ -2215,8 +2168,156 @@ def sync_workspace_course_view(request, workspace_id: int):
     if "is_published" in request.POST:
         course.is_published = request.POST.get("is_published") == "true"
     course.save()
+
+    push_latest = (request.POST.get("push_latest") or "").lower() in ("1", "true", "yes", "on")
+    if push_latest or not existed:
+        build_and_freeze_course_snapshot(course, updated_by=request.user)
+
     next_url = request.POST.get("next") or f"/courses/{course.id}/"
     return redirect(next_url if next_url.startswith("/") else f"/courses/{course.id}/")
+
+
+@require_POST
+@require_permission("can_publish_course")
+def publish_latest_course_data_view(request, course_id: int):
+    course = get_object_or_404(Course.objects.select_related("workspace"), id=course_id)
+    build_and_freeze_course_snapshot(course, updated_by=request.user)
+    next_url = request.POST.get("next") or f"/courses/{course.id}/"
+    return redirect(next_url if next_url.startswith("/") else f"/courses/{course.id}/")
+
+
+@require_POST
+@require_permission("can_assign_courses")
+def assign_course_view(request, course_id: int):
+    course = get_object_or_404(Course, id=course_id)
+    raw_ids = [int(x) for x in request.POST.getlist("assignee_ids") if str(x).isdigit()]
+    is_mandatory = (request.POST.get("is_mandatory") or "true").lower() in ("1", "true", "yes", "on")
+    notes = (request.POST.get("notes") or "").strip()
+    due_raw = (request.POST.get("due_at") or "").strip()
+
+    due_at = timezone.now() + datetime.timedelta(days=7)
+    if due_raw:
+        for fmt in ("%Y-%m-%dT%H:%M", "%Y-%m-%d"):
+            try:
+                parsed = datetime.datetime.strptime(due_raw, fmt)
+                if fmt == "%Y-%m-%d":
+                    parsed = parsed.replace(hour=23, minute=59)
+                due_at = timezone.make_aware(parsed, timezone.get_current_timezone()) if timezone.is_naive(parsed) else parsed
+                break
+            except ValueError:
+                continue
+
+    if raw_ids:
+        users = User.objects.filter(id__in=raw_ids, is_active=True)
+        for u in users:
+            cert = CourseCertificate.objects.filter(course=course, user=u).first()
+            CourseAssignment.objects.update_or_create(
+                course=course,
+                assignee=u,
+                defaults={
+                    "assigned_by": request.user,
+                    "due_at": due_at,
+                    "is_mandatory": is_mandatory,
+                    "notes": notes,
+                    "completed_at": cert.issued_at if cert else None,
+                },
+            )
+
+    next_url = request.POST.get("next") or "/courses/tracking/"
+    return redirect(next_url if next_url.startswith("/") else "/courses/tracking/")
+
+
+@require_permission("can_track_courses")
+def course_tracking_view(request):
+    _auto_sync_workspace_courses(request.user)
+    course_filter = (request.GET.get("course_id") or "").strip()
+    status_filter = (request.GET.get("status") or "all").strip()
+    mandatory_only = request.GET.get("mandatory") == "1"
+
+    qs = CourseAssignment.objects.select_related(
+        "course", "course__workspace", "assignee", "assignee__profile", "assigned_by"
+    ).all()
+    if course_filter.isdigit():
+        qs = qs.filter(course_id=int(course_filter))
+    if mandatory_only:
+        qs = qs.filter(is_mandatory=True)
+
+    prog_map = {
+        (p.course_id, p.user_id): p
+        for p in CourseProgress.objects.all()
+    }
+    cert_map = {
+        (c.course_id, c.user_id): c
+        for c in CourseCertificate.objects.all()
+    }
+    course_modules_cache = {}
+    for c in Course.objects.select_related("workspace").all():
+        mods, _ = hydrate_frozen_course_modules(c)
+        course_modules_cache[c.id] = [m["step_key"] for m in mods]
+
+    rows = []
+    kpis = {"total": 0, "mandatory": 0, "completed": 0, "overdue": 0, "in_progress": 0}
+    for assign in qs:
+        step_keys = course_modules_cache.get(assign.course_id, [])
+        prog = prog_map.get((assign.course_id, assign.assignee_id))
+        done_set = set(prog.completed_steps or []) if prog else set()
+        total_steps = len(step_keys)
+        done_count = sum(1 for k in step_keys if k in done_set)
+        pct = int(round((done_count / total_steps) * 100)) if total_steps > 0 else 0
+        cert = cert_map.get((assign.course_id, assign.assignee_id))
+        if cert:
+            pct = 100
+
+        st = _build_assignment_status(assign, pct, cert)
+        kpis["total"] += 1
+        if assign.is_mandatory:
+            kpis["mandatory"] += 1
+        if st["state"] == "completed":
+            kpis["completed"] += 1
+        elif st["state"] == "overdue":
+            kpis["overdue"] += 1
+        else:
+            kpis["in_progress"] += 1
+
+        if status_filter != "all" and st["state"] != status_filter:
+            continue
+
+        rows.append(
+            {
+                "assignment": assign,
+                "status": st,
+                "progress_percent": pct,
+                "done_count": done_count,
+                "total_steps": total_steps,
+                "certificate": cert,
+            }
+        )
+
+    kpis["completion_rate"] = (
+        int(round((kpis["completed"] / kpis["total"]) * 100)) if kpis["total"] else 0
+    )
+
+    return render(
+        request,
+        "core/course_tracking.html",
+        {
+            "rows": rows,
+            "kpis": kpis,
+            "courses": Course.objects.all().order_by("title"),
+            "users": User.objects.filter(is_active=True).select_related("profile").order_by("first_name", "username"),
+            "course_filter": course_filter,
+            "status_filter": status_filter,
+            "mandatory_only": mandatory_only,
+        },
+    )
+
+
+@require_POST
+@require_permission("can_assign_courses")
+def delete_course_assignment_view(request, assignment_id: int):
+    assign = get_object_or_404(CourseAssignment, id=assignment_id)
+    assign.delete()
+    return redirect("/courses/tracking/")
 
 
 @login_required
@@ -2226,7 +2327,10 @@ def course_player_view(request, course_id: int):
     if not course.is_published and not perms.get("can_publish_course"):
         return HttpResponseForbidden("This course has not been published for learners yet.")
 
-    modules, stats = _build_course_modules(course.workspace, user=request.user)
+    if not course.snapshot_updated_at and not course.curriculum_snapshot:
+        build_and_freeze_course_snapshot(course, updated_by=request.user, use_ai_study_assets=False)
+
+    modules, stats = hydrate_frozen_course_modules(course, user=request.user)
     prog, _ = CourseProgress.objects.get_or_create(course=course, user=request.user)
     done_set = set(prog.completed_steps or [])
 
@@ -2241,7 +2345,6 @@ def course_player_view(request, course_id: int):
     if passed_attempt and not cert:
         cert = _issue_course_certificate_for_attempt(course, request.user, passed_attempt)
 
-    # Ensure passed assessments stay marked complete in step checklist
     updated_done = False
     for m in modules:
         if m.get("passed") and m["step_key"] not in done_set:
@@ -2253,6 +2356,16 @@ def course_player_view(request, course_id: int):
 
     for m in modules:
         m["completed"] = m["step_key"] in done_set
+
+    sections = []
+    sec_map = {}
+    for m in modules:
+        sec_title = m.get("section") or "Course Content"
+        if sec_title not in sec_map:
+            sec_obj = {"title": sec_title, "steps": []}
+            sec_map[sec_title] = sec_obj
+            sections.append(sec_obj)
+        sec_map[sec_title]["steps"].append(m)
 
     requested_key = (request.GET.get("step") or "").strip()
     active_idx = 0
@@ -2273,6 +2386,25 @@ def course_player_view(request, course_id: int):
     completed_count = sum(1 for m in modules if m["completed"])
     progress_pct = int(round((completed_count / len(modules)) * 100)) if modules else 0
 
+    user_assignment = CourseAssignment.objects.filter(
+        course=course, assignee=request.user
+    ).first()
+    assign_status = (
+        _build_assignment_status(user_assignment, progress_pct, cert)
+        if user_assignment
+        else None
+    )
+    pending_updates = (
+        get_course_pending_updates(course)
+        if perms.get("can_publish_course")
+        else {"has_updates": False, "changes": [], "summary": ""}
+    )
+    assignable_users = (
+        User.objects.filter(is_active=True).select_related("profile").order_by("first_name", "username")
+        if perms.get("can_assign_courses")
+        else []
+    )
+
     return render(
         request,
         "core/course_player.html",
@@ -2280,6 +2412,7 @@ def course_player_view(request, course_id: int):
             "course": course,
             "workspace": course.workspace,
             "modules": modules,
+            "sections": sections,
             "stats": stats,
             "active_step": active_step,
             "prev_step": prev_step,
@@ -2287,6 +2420,13 @@ def course_player_view(request, course_id: int):
             "completed_count": completed_count,
             "progress_percent": progress_pct,
             "certificate": cert,
+            "flashcards": course.flashcards_json or [],
+            "audio_overview": course.audio_overview_script or {},
+            "visual_gallery": course.visual_gallery_json or [],
+            "pending_updates": pending_updates,
+            "user_assignment": user_assignment,
+            "assign_status": assign_status,
+            "assignable_users": assignable_users,
         },
     )
 
@@ -2295,7 +2435,7 @@ def course_player_view(request, course_id: int):
 @login_required
 def complete_course_step_view(request, course_id: int):
     course = get_object_or_404(Course.objects.select_related("workspace"), id=course_id)
-    modules, _ = _build_course_modules(course.workspace, user=request.user)
+    modules, _ = hydrate_frozen_course_modules(course, user=request.user)
     valid_keys = [m["step_key"] for m in modules]
 
     step_key = (request.POST.get("step_key") or "").strip()
@@ -2340,7 +2480,7 @@ def course_certificate_view(request, course_id: int):
                 course, request.user, passed_attempt
             )
 
-    modules, stats = _build_course_modules(course.workspace, user=request.user)
+    modules, stats = hydrate_frozen_course_modules(course, user=request.user)
     learner_name = (
         request.user.get_full_name().strip() or request.user.first_name.strip() or request.user.username
     )
@@ -2386,7 +2526,7 @@ def export_course_certificate_pdf(request, course_id: int):
                 "Pass the course assessment (90% minimum) to unlock and download your completion certificate."
             )
 
-    _, stats = _build_course_modules(course.workspace, user=request.user)
+    _, stats = hydrate_frozen_course_modules(course, user=request.user)
     learner_name = (
         request.user.get_full_name().strip() or request.user.first_name.strip() or request.user.username
     )

@@ -6,8 +6,10 @@ to minimize storage utilization while removing bulky temporary disk files.
 """
 
 from contextlib import contextmanager
+import math
 import mimetypes
 import os
+import re
 import subprocess
 import tempfile
 import zlib
@@ -18,6 +20,19 @@ import numpy as np
 
 from app.services.ingestion_service import format_seconds, get_media_duration_seconds
 from core.models import CompressedMedia, Session
+
+MAX_UPLOAD_BYTES = 750 * 1024 * 1024  # 750 MB strict upper bound
+MAX_PART_DURATION_SECONDS = 3600  # 1 hour max per session part
+
+
+def validate_media_size_under_limit(size_bytes: int, filename: str = "") -> None:
+    """Reject uploads >= 750 MB cleanly before ingestion or DB storage."""
+    if size_bytes >= MAX_UPLOAD_BYTES:
+        mb = size_bytes / (1024 * 1024)
+        label = f"'{filename}' " if filename else ""
+        raise ValueError(
+            f"Video file {label}is {mb:.1f} MB, which exceeds the strict under-750 MB upload limit. Please compress or split files below 750 MB."
+        )
 
 
 def _get_ffmpeg_exe() -> Optional[str]:
@@ -176,6 +191,210 @@ def compress_and_store_video(
                 os.remove(src_path)
             except OSError:
                 pass
+
+
+def split_video_file_into_parts(
+    src_path: str,
+    max_part_seconds: int = MAX_PART_DURATION_SECONDS,
+    known_duration_seconds: Optional[float] = None,
+) -> List[Dict[str, Any]]:
+    """Split a video file longer than `max_part_seconds` into sequential Part 1, Part 2, ... files."""
+    if not os.path.exists(src_path):
+        raise FileNotFoundError(f"Source file not found: {src_path}")
+
+    dur_sec = float(known_duration_seconds or 0.0)
+    if dur_sec <= 0:
+        dur_sec = float(get_media_duration_seconds(src_path) or 0.0)
+
+    if dur_sec <= float(max_part_seconds):
+        return [
+            {
+                "part_idx": 1,
+                "path": src_path,
+                "duration_seconds": dur_sec,
+                "is_original": True,
+            }
+        ]
+
+    ffmpeg = _get_ffmpeg_exe()
+    if not ffmpeg:
+        return [
+            {
+                "part_idx": 1,
+                "path": src_path,
+                "duration_seconds": dur_sec,
+                "is_original": True,
+            }
+        ]
+
+    num_parts = max(2, int(math.ceil(dur_sec / float(max_part_seconds))))
+    ext = os.path.splitext(src_path)[1].lower() or ".mp4"
+    if ext not in {".mp4", ".mov", ".mkv", ".webm", ".avi"}:
+        ext = ".mp4"
+
+    parts: List[Dict[str, Any]] = []
+    for idx in range(num_parts):
+        start_s = idx * float(max_part_seconds)
+        chunk_s = min(float(max_part_seconds), max(1.0, dur_sec - start_s))
+        fd, part_path = tempfile.mkstemp(
+            suffix=ext, prefix=f"ltss_part{idx + 1}_"
+        )
+        os.close(fd)
+
+        # Try stream-copy split first for speed, falling back to clean re-encode if needed
+        copied = False
+        for mode in ("copy", "encode"):
+            cmd = [
+                ffmpeg,
+                "-y",
+                "-ss",
+                f"{start_s:.2f}",
+                "-i",
+                src_path,
+                "-t",
+                f"{chunk_s:.2f}",
+            ]
+            if mode == "copy":
+                cmd.extend(["-c", "copy", "-avoid_negative_ts", "make_zero", part_path])
+            else:
+                cmd.extend(
+                    [
+                        "-c:v",
+                        "libx264",
+                        "-preset",
+                        "veryfast",
+                        "-crf",
+                        "26",
+                        "-c:a",
+                        "aac",
+                        "-b:a",
+                        "64k",
+                        "-movflags",
+                        "+faststart",
+                        part_path,
+                    ]
+                )
+            try:
+                proc = subprocess.run(
+                    cmd,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    timeout=600,
+                    check=False,
+                )
+                if (
+                    proc.returncode == 0
+                    and os.path.exists(part_path)
+                    and os.path.getsize(part_path) > 512
+                ):
+                    copied = True
+                    break
+            except Exception:
+                pass
+
+        if copied:
+            actual_dur = float(get_media_duration_seconds(part_path) or chunk_s)
+            parts.append(
+                {
+                    "part_idx": idx + 1,
+                    "path": part_path,
+                    "duration_seconds": actual_dur,
+                    "is_original": False,
+                }
+            )
+        elif os.path.exists(part_path):
+            try:
+                os.remove(part_path)
+            except OSError:
+                pass
+
+    if not parts:
+        return [
+            {
+                "part_idx": 1,
+                "path": src_path,
+                "duration_seconds": dur_sec,
+                "is_original": True,
+            }
+        ]
+    return parts
+
+
+def compress_and_store_video_with_auto_split(
+    session: Session,
+    src_path: str,
+    filename: str,
+    mime_type: Optional[str] = None,
+    delete_source: bool = True,
+    max_part_seconds: int = MAX_PART_DURATION_SECONDS,
+    known_duration_seconds: Optional[float] = None,
+) -> List[Session]:
+    """Validate < 750 MB size, auto-split > 1 hr videos into Part 1/Part 2 sessions, and compress into DB."""
+    if not os.path.exists(src_path):
+        raise FileNotFoundError(f"Source file not found: {src_path}")
+
+    validate_media_size_under_limit(os.path.getsize(src_path), filename)
+
+    parts = split_video_file_into_parts(
+        src_path,
+        max_part_seconds=max_part_seconds,
+        known_duration_seconds=known_duration_seconds,
+    )
+
+    if len(parts) <= 1:
+        compress_and_store_video(
+            session,
+            src_path,
+            filename,
+            mime_type=mime_type,
+            delete_source=delete_source,
+        )
+        return [session]
+
+    base_name = re.sub(r"\s*[-\u2014]\s*Part\s+\d+$", "", session.name).strip() or session.name
+    stem, ext = os.path.splitext(filename)
+    created_sessions: List[Session] = []
+
+    try:
+        for part in parts:
+            idx = part["part_idx"]
+            part_path = part["path"]
+            part_filename = f"{stem}_part{idx}{ext or '.mp4'}"
+            part_dur_fmt = format_seconds(part.get("duration_seconds") or 0)
+
+            if idx == 1:
+                target_sess = session
+                target_sess.name = f"{base_name} — Part 1"
+                target_sess.duration = part_dur_fmt
+                target_sess.save(update_fields=["name", "duration", "updated_at"])
+            else:
+                target_sess = Session.objects.create(
+                    workspace=session.workspace,
+                    name=f"{base_name} — Part {idx}",
+                    duration=part_dur_fmt,
+                    sme_name=session.sme_name,
+                    sme_email=session.sme_email,
+                    source_type=session.source_type,
+                    source_url=session.source_url,
+                    status="uploading",
+                )
+
+            compress_and_store_video(
+                target_sess,
+                part_path,
+                part_filename,
+                mime_type=mime_type,
+                delete_source=not part.get("is_original", False),
+            )
+            created_sessions.append(target_sess)
+    finally:
+        if delete_source and os.path.exists(src_path):
+            try:
+                os.remove(src_path)
+            except OSError:
+                pass
+
+    return created_sessions
 
 
 def decompress_media_bytes(media: CompressedMedia) -> bytes:

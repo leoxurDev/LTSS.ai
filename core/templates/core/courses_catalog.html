@@ -19,21 +19,46 @@
               {{ total_certificates }} Certificate{{ total_certificates|pluralize }} Earned
             </span>
             {% endif %}
+            {% if mandatory_summary.total > 0 %}
+            <span class="badge {% if mandatory_summary.overdue > 0 %}bg-danger text-white{% elif mandatory_summary.pending > 0 %}bg-warning text-dark{% else %}bg-success text-white{% endif %} px-2.5 py-0.5" style="font-size: 0.7rem;">
+              Mandatory: {{ mandatory_summary.completed }}/{{ mandatory_summary.total }} Completed{% if mandatory_summary.overdue > 0 %} ({{ mandatory_summary.overdue }} Overdue){% endif %}
+            </span>
+            {% endif %}
           </div>
           <h1 class="fw-bold mb-1" style="font-size: var(--font-title); letter-spacing: -0.02em;">Structured Technical Courses</h1>
           <p class="text-muted-adaptive mb-0 small">
-            Follow step-by-step courses built from engineering videos, Master Transcripts, Technical SOPs, and TUD books &mdash; pass the certification assessment to earn your PDF certificate.
+            Interactive video lessons &amp; bite clips, visual galleries, executive audio overviews, flip flashcards, SOPs, TUD books, and 90% certification exams.
           </p>
         </div>
       </div>
 
-      {% if perms.can_access_workspaces %}
-      <a href="/" class="btn btn-sm btn-glass-ghost watch-full-btn d-inline-flex align-items-center gap-1.5 flex-shrink-0">
-        <i data-lucide="layout-grid" style="width: 14px; height: 14px;"></i>
-        <span>Authoring Workspaces</span>
-      </a>
-      {% endif %}
+      <div class="d-flex flex-wrap gap-2">
+        {% if perms.can_track_courses %}
+        <a href="/courses/tracking/" class="btn btn-sm btn-glass-primary watch-full-btn d-inline-flex align-items-center gap-1.5">
+          <i data-lucide="clipboard-check" style="width: 14px; height: 14px;"></i>
+          <span>Mandatory Course Tracker</span>
+        </a>
+        {% endif %}
+        {% if perms.can_access_workspaces %}
+        <a href="/" class="btn btn-sm btn-glass-ghost watch-full-btn d-inline-flex align-items-center gap-1.5">
+          <i data-lucide="layout-grid" style="width: 14px; height: 14px;"></i>
+          <span>Authoring Workspaces</span>
+        </a>
+        {% endif %}
+      </div>
     </div>
+
+    {% if mandatory_summary.pending > 0 or mandatory_summary.overdue > 0 %}
+    <div class="mb-3 p-2.5 px-3 rounded-3 glass-pill border {% if mandatory_summary.overdue > 0 %}border-danger border-opacity-50{% else %}border-warning border-opacity-50{% endif %} d-flex flex-wrap align-items-center justify-content-between gap-2 small">
+      <div class="d-flex align-items-center gap-2">
+        <i data-lucide="calendar-clock" class="{% if mandatory_summary.overdue > 0 %}text-danger{% else %}text-warning{% endif %}" style="width: 16px; height: 16px;"></i>
+        <span>
+          <strong>Action Required:</strong> You have {{ mandatory_summary.pending|add:mandatory_summary.overdue }} assigned mandatory course(s){% if mandatory_summary.overdue > 0 %} (<span class="text-danger fw-bold">{{ mandatory_summary.overdue }} overdue</span>){% endif %}.
+        </span>
+      </div>
+      <a href="/courses/?filter=mandatory" class="btn btn-sm btn-glass-ghost py-0.5 px-2.5" style="font-size: 0.74rem;">View Mandatory Only &rarr;</a>
+    </div>
+    {% endif %}
 
     <!-- Course Search & Filters -->
     <form method="get" action="/courses/" class="row g-2 align-items-center">
@@ -61,6 +86,7 @@
       <div class="col-6 col-md-2">
         <select name="filter" onchange="this.form.submit()" class="form-select glass-input">
           <option value="all" {% if status_filter == 'all' %}selected{% endif %}>All Statuses</option>
+          <option value="mandatory" {% if status_filter == 'mandatory' %}selected{% endif %}>Mandatory</option>
           <option value="in_progress" {% if status_filter == 'in_progress' %}selected{% endif %}>In Progress</option>
           <option value="certified" {% if status_filter == 'certified' %}selected{% endif %}>Certified</option>
         </select>
@@ -87,7 +113,12 @@
           <span class="badge glass-pill px-2.5 py-1" style="color: var(--accent); font-size: 0.7rem;">
             {{ card.course.domain }}
           </span>
-          <div class="d-flex align-items-center gap-1.5">
+          <div class="d-flex flex-wrap align-items-center gap-1.5">
+            {% if card.assignment and card.assignment.is_mandatory %}
+            <span class="badge {{ card.assign_status.badge_class }} px-2 py-0.5" style="font-size: 0.68rem;">
+              Mandatory &bull; Due {{ card.assignment.due_at|date:"M d" }}
+            </span>
+            {% endif %}
             {% if not card.course.is_published %}
             <span class="badge glass-pill text-warning px-2 py-0.5" style="font-size: 0.68rem;">Draft</span>
             {% endif %}
@@ -111,14 +142,24 @@
         </h3>
         <p class="small text-muted-adaptive mb-3">{{ card.course.description|truncatechars:140 }}</p>
 
-        <!-- Curriculum Coverage Pills -->
+        <!-- Rich Modern Course Curriculum Coverage Pills -->
         <div class="d-flex flex-wrap gap-1.5 mb-3">
+          {% if card.stats.has_audio_overview %}
+          <span class="badge glass-pill px-2 py-0.5" style="font-size: 0.68rem; color: var(--accent);">Audio Overview</span>
+          {% endif %}
           <span class="badge glass-pill px-2 py-0.5" style="font-size: 0.68rem;">
             {{ card.stats.videos }} Video{{ card.stats.videos|pluralize }}
           </span>
+          {% if card.stats.images %}
           <span class="badge glass-pill px-2 py-0.5" style="font-size: 0.68rem;">
-            {{ card.stats.transcripts }} Transcript{{ card.stats.transcripts|pluralize }}
+            {{ card.stats.images }} Image{{ card.stats.images|pluralize }}
           </span>
+          {% endif %}
+          {% if card.stats.flashcards %}
+          <span class="badge glass-pill px-2 py-0.5" style="font-size: 0.68rem;">
+            {{ card.stats.flashcards }} Flashcard{{ card.stats.flashcards|pluralize }}
+          </span>
+          {% endif %}
           <span class="badge glass-pill px-2 py-0.5" style="font-size: 0.68rem;">
             {{ card.stats.sops }} SOP{{ card.stats.sops|pluralize }}
           </span>
@@ -131,6 +172,19 @@
           </span>
           {% endif %}
         </div>
+
+        {% if perms.can_publish_course and card.pending_updates.has_updates %}
+        <div class="p-2 px-2.5 rounded-3 glass-pill border border-warning border-opacity-50 mb-3 d-flex flex-wrap align-items-center justify-content-between gap-2" style="font-size: 0.72rem;">
+          <span class="text-warning fw-semibold">{{ card.pending_updates.summary }}</span>
+          <form method="post" action="/courses/{{ card.course.id }}/update-latest/">
+            {% csrf_token %}
+            <input type="hidden" name="next" value="/courses/">
+            <button type="submit" class="btn btn-sm btn-glass-primary py-0 px-2" style="font-size: 0.68rem;">
+              Update Course with Latest Data
+            </button>
+          </form>
+        </div>
+        {% endif %}
 
         <!-- Step Completion Bar -->
         <div>
@@ -150,12 +204,20 @@
           <i data-lucide="arrow-right" style="width: 14px; height: 14px;"></i>
         </a>
 
-        {% if card.certificate %}
-        <a href="/courses/{{ card.course.id }}/certificate/" class="btn btn-sm btn-glass-ghost text-success d-inline-flex align-items-center gap-1">
-          <i data-lucide="award" style="width: 14px; height: 14px;"></i>
-          <span>Certificate</span>
-        </a>
-        {% endif %}
+        <div class="d-flex align-items-center gap-1.5">
+          {% if card.certificate %}
+          <a href="/courses/{{ card.course.id }}/certificate/" class="btn btn-sm btn-glass-ghost text-success d-inline-flex align-items-center gap-1">
+            <i data-lucide="award" style="width: 14px; height: 14px;"></i>
+            <span>Certificate</span>
+          </a>
+          {% endif %}
+          {% if perms.can_assign_courses %}
+          <a href="/courses/tracking/?course_id={{ card.course.id }}" class="btn btn-sm btn-glass-ghost d-inline-flex align-items-center gap-1" title="Assign or Track Learners">
+            <i data-lucide="user-plus" style="width: 13px; height: 13px;"></i>
+            <span>Assign</span>
+          </a>
+          {% endif %}
+        </div>
       </div>
     </article>
     {% endfor %}

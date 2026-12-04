@@ -1577,3 +1577,111 @@ KNOWLEDGE BASE CONTEXT:
     if not normalized:
         raise ValueError("Generated assessment produced zero valid questions.")
     return normalized
+
+
+def generate_course_study_assets(
+    course_title: str,
+    domain: str,
+    knowledge_context: str,
+) -> Dict[str, Any]:
+    """Generate grounded flashcards and podcast-style audio overview script via Gemini REST."""
+    settings = get_all_settings()
+    model_name = settings.get("gemini_model", "gemini-2.5-flash")
+    prompt = f"""You are an expert technical curriculum designer building modern interactive course study tools for "{course_title}" ({domain}).
+
+Using ONLY the verified technical content below (transcripts, SOPs, TUD architecture guides), return a single valid JSON object matching this exact schema:
+{{
+  "audio_overview": {{
+    "title": "{course_title}: Executive Audio Walkthrough",
+    "summary": "2-sentence overview of what learners will master.",
+    "chapters": [
+      {{
+        "timestamp": "00:00",
+        "speaker": "Course Host",
+        "heading": "Why This System Matters",
+        "text": "Spoken conversational narration (3-5 crisp, plain-English + technical sentences)."
+      }},
+      {{
+        "timestamp": "01:15",
+        "speaker": "Principal SME",
+        "heading": "Core Architecture & Execution Flow",
+        "text": "Detailed spoken walkthrough grounded in the SOP and TUD."
+      }}
+    ]
+  }},
+  "flashcards": [
+    {{
+      "id": 1,
+      "topic": "Short Topic Label",
+      "front": "Clear recall prompt or operational scenario question",
+      "back": "Concise accurate technical + plain-English answer (grounded strictly in the workspace docs)",
+      "hint": "Optional quick memory cue"
+    }}
+  ]
+}}
+
+RULES:
+- Create 4 to 6 conversational Audio Overview chapters covering start-to-end architecture, SOP operations, common failure modes, and certification readiness.
+- Create 8 to 12 high-value Interactive Flashcards covering commands, architecture decisions, failure recovery, and layman mental models.
+- Never invent technologies, URLs, or facts absent from the KNOWLEDGE BASE CONTEXT.
+
+KNOWLEDGE BASE CONTEXT:
+{knowledge_context[:42000]}
+"""
+    raw_text, _ = call_gemini_rest(
+        [{"text": prompt}],
+        model_name,
+        response_mime_type="application/json",
+    )
+    cleaned = raw_text.strip()
+    if cleaned.startswith("```"):
+        cleaned = re.sub(r'^```(?:json)?\s*', '', cleaned)
+        cleaned = re.sub(r'\s*```$', '', cleaned)
+
+    match = re.search(r'\{[\s\S]*\}', cleaned)
+    if not match:
+        raise ValueError("Gemini did not return JSON object for course study assets.")
+    data = json.loads(re.sub(r',\s*([\]\}])', r'\1', match.group(0)))
+
+    raw_cards = data.get("flashcards") or []
+    cards = []
+    for idx, c in enumerate(raw_cards, start=1):
+        if not isinstance(c, dict):
+            continue
+        front = str(c.get("front") or "").strip()
+        back = str(c.get("back") or "").strip()
+        if front and back:
+            cards.append(
+                {
+                    "id": len(cards) + 1,
+                    "topic": str(c.get("topic") or domain).strip()[:60],
+                    "front": front,
+                    "back": back,
+                    "hint": str(c.get("hint") or "").strip()[:180],
+                }
+            )
+
+    audio = data.get("audio_overview") or {}
+    chapters = []
+    for ch in audio.get("chapters") or []:
+        if not isinstance(ch, dict):
+            continue
+        text = str(ch.get("text") or "").strip()
+        if text:
+            chapters.append(
+                {
+                    "timestamp": str(ch.get("timestamp") or "00:00")[:16],
+                    "speaker": str(ch.get("speaker") or "Narrator")[:60],
+                    "heading": str(ch.get("heading") or "Course Chapter")[:100],
+                    "text": text,
+                }
+            )
+
+    return {
+        "flashcards": cards,
+        "audio_overview": {
+            "title": str(audio.get("title") or f"{course_title}: Audio Overview"),
+            "summary": str(audio.get("summary") or f"Audio walkthrough of {course_title}."),
+            "chapters": chapters,
+        },
+    }

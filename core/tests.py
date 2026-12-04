@@ -1,3 +1,4 @@
+import datetime
 import os
 import shutil
 import tempfile
@@ -8,12 +9,14 @@ import numpy as np
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import Client, TestCase
+from django.utils import timezone
 
 from core.models import (
     Assessment,
     AssessmentAttempt,
     CompressedMedia,
     Course,
+    CourseAssignment,
     CourseCertificate,
     CourseProgress,
     Document,
@@ -23,7 +26,13 @@ from core.models import (
     UserProfile,
     Workspace,
 )
-from core.services.media_compression import extract_and_compress_frames_to_db
+from core.services.course_builder import get_course_pending_updates
+from core.services.media_compression import (
+    MAX_UPLOAD_BYTES,
+    compress_and_store_video_with_auto_split,
+    extract_and_compress_frames_to_db,
+    validate_media_size_under_limit,
+)
 
 User = get_user_model()
 
@@ -646,3 +655,211 @@ class LTSSDjangoPlatformTests(TestCase):
         self.assertEqual(pdf_resp.status_code, 200)
         pdf_bytes = b"".join(pdf_resp.streaming_content)
         self.assertTrue(pdf_bytes.startswith(b"%PDF"))
+
+    def test_video_limit_auto_split_snapshot_freeze_rich_course_and_mandatory_tracking(self):
+        # 1. Verify strict < 750 MB validation
+        validate_media_size_under_limit(749 * 1024 * 1024, "ok.mp4")
+        with self.assertRaises(ValueError):
+            validate_media_size_under_limit(MAX_UPLOAD_BYTES, "too_large.mp4")
+
+        mgr = User.objects.create_user("mgr_user", "mgr@example.com", "MgrPass!2026", first_name="Riya Manager")
+        UserProfile.objects.filter(user=mgr).update(role="manager")
+        learner = User.objects.create_user("emp_learner", "emp@example.com", "EmpPass!2026", first_name="Kabir Dev")
+        UserProfile.objects.filter(user=learner).update(role="learner")
+
+        ws = Workspace.objects.create(
+            name="Service Mesh Zero Trust",
+            domain="Security & Platform",
+            description="mTLS policies, Envoy sidecars, and operational SOPs.",
+            created_by=mgr,
+        )
+
+        # Verify POSTing oversized upload is rejected cleanly via HTTP POST without storing media
+        mgr_client = Client()
+        self.assertTrue(mgr_client.login(username="mgr_user", password="MgrPass!2026"))
+        big_file = SimpleUploadedFile("giant_recording.mp4", b"0123456789ABCDEF0123456789", content_type="video/mp4")
+        with patch("core.services.media_compression.MAX_UPLOAD_BYTES", 16):
+            r_big = mgr_client.post(
+                f"/workspaces/{ws.id}/sessions/create/",
+                {"name": "Giant Upload", "source_type": "manual_upload", "media_file": big_file},
+            )
+        self.assertEqual(r_big.status_code, 302)
+        err_sess = Session.objects.get(workspace=ws, name="Giant Upload")
+        self.assertEqual(err_sess.status, "error")
+        self.assertIn("750 MB", err_sess.error_message)
+        self.assertIsNone(err_sess.primary_media)
+        err_sess.delete()
+
+        # 2. Verify automatic multi-part splitting when video duration exceeds chunk threshold (>1h in production)
+        split_sess = Session.objects.create(
+            workspace=ws,
+            name="Full Architecture Deep Dive",
+            sme_name="Ananya SRE",
+            source_type="manual_upload",
+        )
+        tmp_dir = tempfile.mkdtemp(prefix="ltss_split_test_")
+        mp4_path = os.path.join(tmp_dir, "long_walkthrough.mp4")
+        try:
+            fourcc = cv2.VideoWriter_fourcc(*"mp4v")
+            out = cv2.VideoWriter(mp4_path, fourcc, 10.0, (320, 240))
+            for i in range(50):  # 5.0 seconds @ 10 fps
+                frame = np.zeros((240, 320, 3), dtype=np.uint8)
+                cv2.rectangle(frame, (10 + i * 3, 20), (140 + i * 3, 180), (60, 140, 250), -1)
+                out.write(frame)
+            out.release()
+
+            split_parts = compress_and_store_video_with_auto_split(
+                split_sess, mp4_path, "long_walkthrough.mp4", max_part_seconds=2
+            )
+            self.assertGreaterEqual(len(split_parts), 2)
+            part_names = list(
+                Session.objects.filter(workspace=ws).order_by("id").values_list("name", flat=True)
+            )
+            self.assertIn("Full Architecture Deep Dive — Part 1", part_names)
+            self.assertIn("Full Architecture Deep Dive — Part 2", part_names)
+            for part_s in split_parts:
+                self.assertIsNotNone(part_s.primary_media)
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+
+        # Add segments, frames, docs & assessment for rich modern Course creation
+        part1 = split_parts[0]
+        CompressedMedia.objects.create(
+            session=part1,
+            asset_kind="frame",
+            filename="frame_01.webp",
+            mime_type="image/webp",
+            compression_method="webp_zlib",
+            original_size_bytes=1200,
+            compressed_size_bytes=600,
+            timestamp_seconds=1.0,
+            data_blob=b"webp",
+        )
+        TranscriptSegment.objects.create(
+            session=part1,
+            timestamp_seconds=0.0,
+            timestamp_formatted="00:00",
+            speaker="Ananya SRE",
+            text="Envoy sidecars enforce strict mTLS between pods.",
+            order_idx=0,
+        )
+        sop_doc = Document.objects.create(
+            workspace=ws,
+            session=part1,
+            doc_type="SOP",
+            title="Technical SOP: Sidecar Rotation",
+            content="## Sidecar Certificate Check\nRun `istioctl proxy-status` to verify mTLS sync.\n```bash\nistioctl proxy-status\n```",
+            version=1,
+        )
+        tud_doc = Document.objects.create(
+            workspace=ws,
+            session=None,
+            doc_type="TUD",
+            title="Service Mesh TUD",
+            content="## Zero Trust Ingress\nAll east-west traffic uses SPIFFE identities.",
+            version=1,
+        )
+        assess = Assessment.objects.create(
+            workspace=ws,
+            title="Zero Trust Mastery Exam",
+            pass_percentage=90,
+            questions_json=[
+                {
+                    "id": 1,
+                    "type": "single_choice",
+                    "topic": "mTLS",
+                    "question": "Which command verifies Envoy mTLS sync?",
+                    "options": ["istioctl proxy-status", "rm -rf"],
+                    "correct_answer": 0,
+                }
+            ],
+            created_by=mgr,
+        )
+
+        # 3. Initial publish creates frozen snapshot + Audio Overview + Flashcards + Visual Images Gallery + Bit Clips
+        self.assertEqual(mgr_client.post(f"/workspaces/{ws.id}/course/sync/", {"is_published": "true", "push_latest": "true"}).status_code, 302)
+        course = Course.objects.get(workspace=ws)
+        self.assertTrue(len(course.flashcards_json) >= 1)
+        self.assertTrue(len((course.audio_overview_script or {}).get("chapters", [])) >= 2)
+        self.assertTrue(len(course.visual_gallery_json) >= 1)
+
+        l_client = Client()
+        self.assertTrue(l_client.login(username="emp_learner", password="EmpPass!2026"))
+
+        r_audio = l_client.get(f"/courses/{course.id}/?step=course_audio_overview")
+        self.assertEqual(r_audio.status_code, 200)
+        self.assertContains(r_audio, "Executive Podcast Briefing")
+
+        r_imgs = l_client.get(f"/courses/{course.id}/?step=course_visual_gallery")
+        self.assertEqual(r_imgs.status_code, 200)
+        self.assertContains(r_imgs, "Visual Architecture &amp; Screen Gallery")
+
+        r_cards = l_client.get(f"/courses/{course.id}/?step=course_flashcards")
+        self.assertEqual(r_cards.status_code, 200)
+        self.assertContains(r_cards, "Active Recall Flashcards")
+
+        r_vid = l_client.get(f"/courses/{course.id}/?step=sess_{part1.id}_video")
+        self.assertEqual(r_vid.status_code, 200)
+        self.assertContains(r_vid, "Bite-Sized Micro-Clips (Bit Videos)")
+
+        # 4. Snapshot Freeze Check: Modifying SOP/TUD in Workspace does NOT leak into Learner course until explicit push
+        sop_doc.content = "## Unpublished Draft v2\nNEW_UNPUBLISHED_MARKER_TEXT"
+        sop_doc.version = 2
+        sop_doc.save()
+
+        pending = get_course_pending_updates(course)
+        self.assertTrue(pending["has_updates"])
+
+        frozen_resp = l_client.get(f"/courses/{course.id}/?step=sess_{part1.id}_sop")
+        self.assertEqual(frozen_resp.status_code, 200)
+        self.assertContains(frozen_resp, "Sidecar Certificate Check")
+        self.assertNotContains(frozen_resp, "NEW_UNPUBLISHED_MARKER_TEXT")
+
+        # Learner cannot call update-latest (403)
+        self.assertEqual(l_client.post(f"/courses/{course.id}/update-latest/").status_code, 403)
+
+        # Manager/SME pushes latest updates -> Learner now sees v2 content
+        self.assertEqual(mgr_client.post(f"/courses/{course.id}/update-latest/").status_code, 302)
+        updated_resp = l_client.get(f"/courses/{course.id}/?step=sess_{part1.id}_sop")
+        self.assertContains(updated_resp, "NEW_UNPUBLISHED_MARKER_TEXT")
+
+        # 5. Mandatory Course Assignment & Tracking Dashboard
+        # Learner cannot view tracking or assign courses
+        self.assertEqual(l_client.get("/courses/tracking/").status_code, 403)
+        self.assertEqual(l_client.post(f"/courses/{course.id}/assign/", {"assignee_ids": [learner.id]}).status_code, 403)
+
+        due_future = (timezone.now() + datetime.timedelta(days=5)).strftime("%Y-%m-%dT%H:%M")
+        assign_resp = mgr_client.post(
+            f"/courses/{course.id}/assign/",
+            {
+                "assignee_ids": [learner.id],
+                "due_at": due_future,
+                "is_mandatory": "true",
+                "notes": "Complete Q4 Security Mandatory Training",
+            },
+        )
+        self.assertEqual(assign_resp.status_code, 302)
+        assignment = CourseAssignment.objects.get(course=course, assignee=learner)
+        self.assertTrue(assignment.is_mandatory)
+
+        # Learner sees mandatory alert banner and card badge
+        l_cat = l_client.get("/courses/?filter=mandatory")
+        self.assertEqual(l_cat.status_code, 200)
+        self.assertContains(l_cat, "Mandatory")
+        self.assertContains(l_cat, "Service Mesh Zero Trust")
+
+        # Test overdue state calculation in tracking console
+        assignment.due_at = timezone.now() - datetime.timedelta(days=2)
+        assignment.save(update_fields=["due_at"])
+        trk_overdue = mgr_client.get("/courses/tracking/?status=overdue")
+        self.assertEqual(trk_overdue.status_code, 200)
+        self.assertContains(trk_overdue, "Overdue")
+        self.assertContains(trk_overdue, "Kabir Dev")
+
+        # Passing final exam automatically completes the mandatory assignment
+        self.assertEqual(l_client.post(f"/assessments/{assess.id}/", {"q_1": "0"}).status_code, 200)
+        assignment.refresh_from_db()
+        self.assertIsNotNone(assignment.completed_at)
+        trk_done = mgr_client.get("/courses/tracking/?status=completed")
+        self.assertContains(trk_done, "Completed")
+        self.assertContains(trk_done, "Kabir Dev")

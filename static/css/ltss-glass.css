@@ -575,3 +575,74 @@ html[data-theme="dark"] .btn-close {
   background: rgba(255, 255, 255, 0.18);
   color: #ffffff;
 }
+
+/* ---------------- Modern Course Platform: Flashcards & Audio Wave ---------------- */
+.ltss-flashcard-scene {
+  perspective: 1200px;
+}
+
+.ltss-flashcard-inner {
+  position: relative;
+  width: 100%;
+  min-height: 250px;
+  transition: transform 0.55s cubic-bezier(0.22, 1, 0.36, 1);
+  transform-style: preserve-3d;
+  cursor: pointer;
+}
+
+.ltss-flashcard-inner.is-flipped {
+  transform: rotateY(180deg);
+}
+
+.ltss-flashcard-face {
+  position: absolute;
+  inset: 0;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  border-radius: 1.25rem;
+  padding: 1.75rem;
+  background: var(--glass-bg-elevated);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-shadow);
+}
+
+.ltss-flashcard-face.is-back {
+  transform: rotateY(180deg);
+  background: var(--glass-bg-subtle);
+  border-color: var(--accent);
+}
+
+.ltss-wave-bars {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 22px;
+}
+
+.ltss-wave-bars span {
+  display: block;
+  width: 3px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--accent);
+  opacity: 0.45;
+  transition: height 0.2s ease, opacity 0.2s ease;
+}
+
+.ltss-wave-bars.is-playing span {
+  opacity: 1;
+  animation: ltssWavePulse 0.9s ease-in-out infinite alternate;
+}
+
+.ltss-wave-bars.is-playing span:nth-child(2) { animation-delay: 0.15s; }
+.ltss-wave-bars.is-playing span:nth-child(3) { animation-delay: 0.3s; }
+.ltss-wave-bars.is-playing span:nth-child(4) { animation-delay: 0.45s; }
+.ltss-wave-bars.is-playing span:nth-child(5) { animation-delay: 0.2s; }
+
+@keyframes ltssWavePulse {
+  from { height: 5px; }
+  to { height: 20px; }
+}

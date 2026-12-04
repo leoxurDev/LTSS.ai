@@ -1,0 +1,237 @@
+{% extends "core/base.html" %}
+{% block title %}Mandatory Course Tracker — LTSS.ai{% endblock %}
+
+{% block content %}
+<div class="d-grid gap-3 gap-md-4">
+  <!-- Header & KPI Row -->
+  <section class="glass-panel">
+    <div class="d-flex flex-column flex-md-row align-items-start align-items-md-center justify-content-between gap-3 pb-3 mb-3 border-bottom border-secondary border-opacity-10">
+      <div class="d-flex align-items-start gap-3">
+        <span class="apple-icon-tile d-none d-sm-inline-flex mt-1" style="width: 44px; height: 44px; border-radius: 13px; background: rgba(0, 122, 255, 0.14); color: var(--ios-blue);">
+          <i data-lucide="clipboard-check" style="width: 22px; height: 22px;"></i>
+        </span>
+        <div>
+          <span class="badge glass-pill px-2.5 py-0.5 mb-1" style="color: var(--accent); font-size: 0.7rem;">Managers &amp; SMEs</span>
+          <h1 class="fw-bold mb-1" style="font-size: var(--font-title);">Mandatory Course Assignments &amp; Due-Date Tracker</h1>
+          <p class="text-muted-adaptive mb-0 small">Assign courses to team members or learners, set strict due dates, and monitor overdue and completed compliance.</p>
+        </div>
+      </div>
+
+      <div class="d-flex flex-wrap gap-2">
+        <a href="/courses/" class="btn btn-sm btn-glass-ghost watch-full-btn">All Courses</a>
+        {% if perms.can_assign_courses and courses %}
+        <button type="button" class="btn btn-sm btn-glass-primary watch-full-btn d-inline-flex align-items-center gap-1.5"
+                data-bs-toggle="modal" data-bs-target="#bulkAssignModal">
+          <i data-lucide="user-plus" style="width: 14px; height: 14px;"></i>
+          <span>+ Assign Course to Team</span>
+        </button>
+        {% endif %}
+      </div>
+    </div>
+
+    <!-- Summary KPI Grid -->
+    <div class="adaptive-grid-stats">
+      <div class="glass-pill rounded-3 p-3">
+        <div class="text-muted-adaptive small">Total Assignments</div>
+        <div class="fw-bold fs-4">{{ kpis.total }}</div>
+      </div>
+      <div class="glass-pill rounded-3 p-3">
+        <div class="text-muted-adaptive small">Mandatory Enrollments</div>
+        <div class="fw-bold fs-4" style="color: var(--accent);">{{ kpis.mandatory }}</div>
+      </div>
+      <div class="glass-pill rounded-3 p-3">
+        <div class="text-muted-adaptive small">Completed Rate</div>
+        <div class="fw-bold fs-4 text-success">{{ kpis.completion_rate }}% <span class="small fw-normal text-muted-adaptive">({{ kpis.completed }})</span></div>
+      </div>
+      <div class="glass-pill rounded-3 p-3">
+        <div class="text-muted-adaptive small">Overdue Action Needed</div>
+        <div class="fw-bold fs-4 {% if kpis.overdue > 0 %}text-danger{% else %}text-success{% endif %}">{{ kpis.overdue }}</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Filters -->
+  <section class="glass-panel">
+    <form method="get" action="/courses/tracking/" class="row g-2 align-items-center">
+      <div class="col-12 col-md-4">
+        <select name="course_id" onchange="this.form.submit()" class="form-select glass-input">
+          <option value="">All Courses</option>
+          {% for c in courses %}
+          <option value="{{ c.id }}" {% if course_filter == c.id|stringformat:"s" %}selected{% endif %}>{{ c.title }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-6 col-md-3">
+        <select name="status" onchange="this.form.submit()" class="form-select glass-input">
+          <option value="all" {% if status_filter == 'all' %}selected{% endif %}>All Statuses</option>
+          <option value="overdue" {% if status_filter == 'overdue' %}selected{% endif %}>Overdue Only</option>
+          <option value="in_progress" {% if status_filter == 'in_progress' %}selected{% endif %}>In Progress</option>
+          <option value="pending" {% if status_filter == 'pending' %}selected{% endif %}>Not Started</option>
+          <option value="completed" {% if status_filter == 'completed' %}selected{% endif %}>Completed</option>
+        </select>
+      </div>
+      <div class="col-6 col-md-3">
+        <label class="glass-pill px-3 py-2 d-flex align-items-center gap-2 cursor-pointer m-0">
+          <input type="checkbox" name="mandatory" value="1" {% if mandatory_only %}checked{% endif %} onchange="this.form.submit()" class="form-check-input m-0">
+          <span class="small fw-semibold">Mandatory Only</span>
+        </label>
+      </div>
+      <div class="col-12 col-md-2">
+        <a href="/courses/tracking/" class="btn btn-glass-ghost w-100">Reset Filters</a>
+      </div>
+    </form>
+  </section>
+
+  <!-- Assignments Table -->
+  <section class="glass-panel p-0 overflow-hidden">
+    <div class="table-responsive">
+      <table class="table glass-table align-middle mb-0">
+        <thead>
+          <tr class="small text-muted-adaptive text-uppercase" style="font-size: 0.72rem;">
+            <th class="ps-4 py-3">Assignee</th>
+            <th class="py-3">Course</th>
+            <th class="py-3">Type</th>
+            <th class="py-3">Due Date</th>
+            <th class="py-3">Progress</th>
+            <th class="py-3">Status</th>
+            <th class="py-3">Certificate</th>
+            {% if perms.can_assign_courses %}
+            <th class="pe-4 py-3 text-end">Actions</th>
+            {% endif %}
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in rows %}
+          <tr>
+            <td class="ps-4">
+              <div class="fw-bold small">{{ row.assignment.assignee.first_name|default:row.assignment.assignee.username }}</div>
+              <div class="text-muted-adaptive" style="font-size: 0.72rem;">
+                @{{ row.assignment.assignee.username }} &bull; {{ row.assignment.assignee.profile.get_role_display|default:"User" }}
+              </div>
+            </td>
+            <td>
+              <a href="/courses/{{ row.assignment.course_id }}/" class="fw-semibold small text-decoration-none" style="color: var(--accent);">
+                {{ row.assignment.course.title }}
+              </a>
+              {% if row.assignment.notes %}
+              <div class="text-muted-adaptive" style="font-size: 0.7rem;">{{ row.assignment.notes|truncatechars:60 }}</div>
+              {% endif %}
+            </td>
+            <td>
+              {% if row.assignment.is_mandatory %}
+              <span class="badge glass-pill text-danger px-2 py-0.5" style="font-size: 0.68rem;">Mandatory</span>
+              {% else %}
+              <span class="badge glass-pill text-muted-adaptive px-2 py-0.5" style="font-size: 0.68rem;">Recommended</span>
+              {% endif %}
+            </td>
+            <td class="small">
+              {{ row.assignment.due_at|date:"M d, Y H:i" }}
+            </td>
+            <td style="min-width: 140px;">
+              <div class="d-flex justify-content-between" style="font-size: 0.7rem;">
+                <span>{{ row.done_count }}/{{ row.total_steps }} steps</span>
+                <span class="fw-bold">{{ row.progress_percent }}%</span>
+              </div>
+              <div class="progress mt-1" style="height: 5px;">
+                <div class="progress-bar" style="width: {{ row.progress_percent }}%; background: var(--accent-grad);"></div>
+              </div>
+            </td>
+            <td>
+              <span class="badge {{ row.status.badge_class }} px-2 py-1" style="font-size: 0.7rem;">{{ row.status.label }}</span>
+            </td>
+            <td class="small">
+              {% if row.certificate %}
+              <span class="font-monospace text-success fw-semibold">{{ row.certificate.certificate_code }}</span>
+              <div class="text-muted-adaptive" style="font-size: 0.7rem;">Score: {{ row.certificate.score_percent }}%</div>
+              {% else %}
+              <span class="text-muted-adaptive">—</span>
+              {% endif %}
+            </td>
+            {% if perms.can_assign_courses %}
+            <td class="pe-4 text-end">
+              <form method="post" action="/courses/assignments/{{ row.assignment.id }}/delete/" onsubmit="return confirm('Remove this course assignment?');">
+                {% csrf_token %}
+                <button type="submit" class="btn btn-sm btn-glass-ghost text-danger px-2" title="Remove Assignment">
+                  <i data-lucide="trash-2" style="width: 14px; height: 14px;"></i>
+                </button>
+              </form>
+            </td>
+            {% endif %}
+          </tr>
+          {% empty %}
+          <tr>
+            <td colspan="8" class="text-center py-5 text-muted-adaptive small">
+              No course assignments match the current filter. Click <strong>+ Assign Course to Team</strong> to assign mandatory training with a due date.
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+</div>
+
+{% if perms.can_assign_courses and courses %}
+<!-- Bulk Assign Mandatory Course Modal -->
+<div class="modal fade" id="bulkAssignModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content glass-modal">
+      <div class="modal-header border-bottom border-secondary border-opacity-10">
+        <h5 class="modal-title fw-bold">Assign Course &amp; Due Date</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <form id="bulkAssignForm" method="post" action="/courses/{{ courses.0.id }}/assign/"
+            onsubmit="this.action='/courses/' + document.getElementById('bulkCourseSelect').value + '/assign/';">
+        {% csrf_token %}
+        <input type="hidden" name="next" value="/courses/tracking/">
+        <div class="modal-body d-grid gap-3">
+          <div>
+            <label class="form-label small fw-semibold">Course *</label>
+            <select id="bulkCourseSelect" class="form-select glass-input">
+              {% for c in courses %}
+              <option value="{{ c.id }}" {% if course_filter == c.id|stringformat:"s" %}selected{% endif %}>{{ c.title }}</option>
+              {% endfor %}
+            </select>
+          </div>
+
+          <div>
+            <label class="form-label small fw-semibold">Select People / Team Members *</label>
+            <div class="d-grid gap-1.5" style="max-height: 200px; overflow-y: auto;">
+              {% for u in users %}
+              <label class="glass-pill px-3 py-1.5 d-flex align-items-center justify-content-between gap-2 cursor-pointer">
+                <span class="d-flex align-items-center gap-2 small">
+                  <input type="checkbox" name="assignee_ids" value="{{ u.id }}" class="form-check-input m-0">
+                  <span class="fw-semibold">{{ u.first_name|default:u.username }}</span>
+                  <span class="text-muted-adaptive">(@{{ u.username }})</span>
+                </span>
+                <span class="badge glass-pill px-2 py-0" style="font-size: 0.66rem;">{{ u.profile.get_role_display|default:"User" }}</span>
+              </label>
+              {% endfor %}
+            </div>
+          </div>
+
+          <div>
+            <label class="form-label small fw-semibold">Due Date &amp; Time *</label>
+            <input type="datetime-local" name="due_at" required class="form-control glass-input">
+          </div>
+
+          <div class="form-check">
+            <input class="form-check-input" type="checkbox" name="is_mandatory" value="true" id="trkMandatoryCheck" checked>
+            <label class="form-check-label small fw-semibold" for="trkMandatoryCheck">Mandatory Compliance Course</label>
+          </div>
+
+          <div>
+            <label class="form-label small fw-semibold">Notes (Optional)</label>
+            <textarea name="notes" rows="2" class="form-control glass-input" placeholder="Complete before deadline and pass certification exam."></textarea>
+          </div>
+        </div>
+        <div class="modal-footer border-top border-secondary border-opacity-10">
+          <button type="button" class="btn btn-glass-ghost btn-sm" data-bs-dismiss="modal">Cancel</button>
+          <button type="submit" class="btn btn-glass-primary btn-sm">Assign &amp; Track</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+{% endif %}
+{% endblock %}

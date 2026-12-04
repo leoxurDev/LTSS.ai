@@ -5,6 +5,7 @@ from django.db import models
 
 ROLE_CHOICES = [
     ("admin", "Administrator"),
+    ("manager", "Manager"),
     ("lead", "Tech Lead"),
     ("sre", "SRE"),
     ("sme", "SME"),
@@ -404,7 +405,7 @@ class WorkspaceChatMessage(models.Model):
 
 
 class Course(models.Model):
-    """Learner-facing structured training course built from Workspace videos, transcripts, SOPs, TUD, and assessments."""
+    """Learner-facing structured training course built from an explicit frozen Workspace snapshot."""
 
     workspace = models.OneToOneField(
         Workspace, on_delete=models.CASCADE, related_name="course"
@@ -414,6 +415,18 @@ class Course(models.Model):
     domain = models.CharField(max_length=120, default="General Enterprise")
     estimated_minutes = models.IntegerField(default=30)
     is_published = models.BooleanField(default=True)
+    curriculum_snapshot = models.JSONField(default=list, blank=True)
+    flashcards_json = models.JSONField(default=list, blank=True)
+    audio_overview_script = models.JSONField(default=dict, blank=True)
+    visual_gallery_json = models.JSONField(default=list, blank=True)
+    snapshot_updated_at = models.DateTimeField(null=True, blank=True)
+    snapshot_updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="course_snapshots",
+    )
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         null=True,
@@ -477,3 +490,36 @@ class CourseCertificate(models.Model):
 
     def __str__(self):
         return f"{self.certificate_code} - {self.user.username} ({self.course.title})"
+
+
+class CourseAssignment(models.Model):
+    """Mandatory or assigned course enrollment with due date tracking by Managers and SMEs."""
+
+    course = models.ForeignKey(
+        Course, on_delete=models.CASCADE, related_name="assignments"
+    )
+    assignee = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="course_assignments",
+    )
+    assigned_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="assigned_courses_given",
+    )
+    due_at = models.DateTimeField()
+    is_mandatory = models.BooleanField(default=True)
+    notes = models.TextField(blank=True, default="")
+    assigned_at = models.DateTimeField(auto_now_add=True)
+    completed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        unique_together = ("course", "assignee")
+        ordering = ["due_at", "-assigned_at"]
+
+    def __str__(self):
+        tag = "Mandatory" if self.is_mandatory else "Assigned"
+        return f"{tag}: {self.course.title} -> {self.assignee.username}"
