@@ -1,0 +1,10 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ltss-config
+  namespace: ltss-ai
+data:
+  DJANGO_DEBUG: "false"
+  DJANGO_ALLOWED_HOSTS: "*"
+  LTSS_DB_PATH: "/app/data/ltss_tool.db"
+  CHROME_BIN: "/usr/bin/chromium"

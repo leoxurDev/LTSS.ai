@@ -1,0 +1,29 @@
+services:
+  ltss-ai:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: ltss-ai:latest
+    container_name: ltss-ai
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    environment:
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:-change-me-in-production-use-strong-random-key}
+      DJANGO_DEBUG: ${DJANGO_DEBUG:-false}
+      DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:-*}
+      LTSS_DB_PATH: /app/data/ltss_tool.db
+      CHROME_BIN: /usr/bin/chromium
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+    volumes:
+      - ./data:/app/data
+      - ltss_tmp_media:/app/tmp_media
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/login/', timeout=5)"]
+      interval: 30s
+      timeout: 8s
+      retries: 3
+      start_period: 20s
+
+volumes:
+  ltss_tmp_media:

@@ -119,10 +119,9 @@ body {
   background: transparent !important;
 }
 
-/* Sticky Frosted Header */
+/* Frosted Admin Header */
 #header {
-  position: sticky;
-  top: 0;
+  position: relative;
   z-index: 1000;
   background: var(--header-bg) !important;
   backdrop-filter: blur(26px) saturate(185%);

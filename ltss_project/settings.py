@@ -12,7 +12,9 @@ SECRET_KEY = os.environ.get(
 
 DEBUG = os.environ.get("DJANGO_DEBUG", "true").lower() in ("1", "true", "yes")
 
-ALLOWED_HOSTS = ["*"]
+ALLOWED_HOSTS = [
+    h.strip() for h in os.environ.get("DJANGO_ALLOWED_HOSTS", "*").split(",") if h.strip()
+] or ["*"]
 
 INSTALLED_APPS = [
     "django.contrib.admin",
@@ -58,10 +60,13 @@ TEMPLATES = [
 WSGI_APPLICATION = "ltss_project.wsgi.application"
 ASGI_APPLICATION = "ltss_project.asgi.application"
 
+DB_PATH = Path(os.environ.get("LTSS_DB_PATH") or (BASE_DIR / "ltss_tool.db"))
+DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+
 DATABASES = {
     "default": {
         "ENGINE": "django.db.backends.sqlite3",
-        "NAME": BASE_DIR / "ltss_tool.db",
+        "NAME": DB_PATH,
         "OPTIONS": {
             "timeout": 30,
         },

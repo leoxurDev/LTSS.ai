@@ -9,6 +9,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 from typing import Dict, List, Optional
@@ -20,7 +21,31 @@ from app.services.mermaid_service import sanitize_markdown_mermaid
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 CHART_CACHE_DIR = os.path.join(BASE_DIR, "tmp_media", "charts")
 MERMAID_JS_PATH = os.path.join(BASE_DIR, "static", "js", "mermaid.min.js")
-CHROME_BIN = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+
+
+def _resolve_chrome_bin() -> Optional[str]:
+    """Locate Chrome/Chromium binary across macOS, Linux Docker containers, and custom env."""
+    env_bin = (os.environ.get("CHROME_BIN") or "").strip()
+    if env_bin and os.path.exists(env_bin):
+        return env_bin
+    candidates = [
+        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+        "/usr/bin/chromium",
+        "/usr/bin/chromium-browser",
+        "/usr/bin/google-chrome",
+        "/usr/bin/google-chrome-stable",
+    ]
+    for path in candidates:
+        if os.path.exists(path):
+            return path
+    for cmd in ("chromium", "chromium-browser", "google-chrome", "google-chrome-stable"):
+        found = shutil.which(cmd)
+        if found:
+            return found
+    return None
+
+
+CHROME_BIN = _resolve_chrome_bin() or "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 
 os.makedirs(CHART_CACHE_DIR, exist_ok=True)
 
@@ -34,7 +59,8 @@ def _normalize_mermaid(code: str) -> str:
 def _render_via_chrome_batch(items: List[tuple]) -> Dict[str, str]:
     """Render uncached [(digest, mmd_code), ...] via one headless Chrome invocation."""
     rendered: Dict[str, str] = {}
-    if not items or not os.path.exists(CHROME_BIN) or not os.path.exists(MERMAID_JS_PATH):
+    chrome_bin = _resolve_chrome_bin()
+    if not items or not chrome_bin or not os.path.exists(MERMAID_JS_PATH):
         return rendered
 
     try:
@@ -70,7 +96,7 @@ mermaid.initialize({{startOnLoad:false, theme:'default', securityLevel:'loose'}}
             try:
                 proc = subprocess.run(
                     [
-                        CHROME_BIN,
+                        chrome_bin,
                         "--headless=new",
                         "--no-sandbox",
                         f"--user-data-dir={ud}",

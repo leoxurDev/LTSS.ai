@@ -16,6 +16,7 @@ __pycache__/
 # Environment / secrets
 .env
 .env.*
+!.env.example
 
 # Runtime media uploads & extracted frames
 static/uploads/*

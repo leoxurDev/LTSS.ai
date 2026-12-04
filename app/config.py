@@ -5,7 +5,7 @@ import sqlite3
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent.parent
-DB_PATH = BASE_DIR / "ltss_tool.db"
+DB_PATH = Path(os.environ.get("LTSS_DB_PATH") or (BASE_DIR / "ltss_tool.db"))
 
 DEFAULT_SETTINGS = {
     "gemini_api_key": "",

@@ -1,0 +1,73 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ltss-ai
+  namespace: ltss-ai
+  labels:
+    app: ltss-ai
+spec:
+  replicas: 1
+  # Recreate ensures clean single-writer RWO PersistentVolume handoff for SQLite DB
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: ltss-ai
+  template:
+    metadata:
+      labels:
+        app: ltss-ai
+    spec:
+      containers:
+        - name: ltss-ai
+          image: ltss-ai:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8000
+          envFrom:
+            - configMapRef:
+                name: ltss-config
+          env:
+            - name: DJANGO_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: ltss-secret
+                  key: DJANGO_SECRET_KEY
+                  optional: true
+            - name: GEMINI_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: ltss-secret
+                  key: GEMINI_API_KEY
+                  optional: true
+          volumeMounts:
+            - name: ltss-data
+              mountPath: /app/data
+            - name: ltss-tmp-media
+              mountPath: /app/tmp_media
+          resources:
+            requests:
+              cpu: "500m"
+              memory: "1Gi"
+            limits:
+              cpu: "2000m"
+              memory: "3Gi"
+          readinessProbe:
+            httpGet:
+              path: /login/
+              port: 8000
+            initialDelaySeconds: 10
+            periodSeconds: 15
+          livenessProbe:
+            httpGet:
+              path: /login/
+              port: 8000
+            initialDelaySeconds: 20
+            periodSeconds: 30
+      volumes:
+        - name: ltss-data
+          persistentVolumeClaim:
+            claimName: ltss-data-pvc
+        - name: ltss-tmp-media
+          emptyDir: {}

@@ -1,141 +1,188 @@
-# LTSS - Multimodal AI Knowledge Management & SOP System
+<div align="center">
 
-An enterprise-ready AI tool built with **FastAPI**, **Google Gemini 1.5/2.0 API**, and **SMTP Approval Workflows** designed to ingest video/audio recordings, extract timestamped transcripts with synchronized frame screenshots, generate comprehensive **System Understanding Documents (SUD)** and **Standard Operating Procedures (SOP)**, and manage **Subject Matter Expert (SME) change approvals**.
+# LTSS.ai — Multimodal AI Knowledge, SOP, TUD & Assessment Workspace
 
----
+**Turn engineering walkthrough videos into full-timeline transcripts, Layman-to-Expert SOPs, synthesized Technical Understanding Books (TUDs), persistent AI Copilot Q&A, and 90%-pass certification assessments — stored compressed inside SQLite.**
 
-## 🌟 Key Features
+[![Django 4.2](https://img.shields.io/badge/Django-4.2-092E20?style=flat-square&logo=django&logoColor=white)](https://www.djangoproject.com/)
+[![Python 3.9+](https://img.shields.io/badge/Python-3.9%2B-3776AB?style=flat-square&logo=python&logoColor=white)](https://www.python.org/)
+[![Docker Ready](https://img.shields.io/badge/Docker-Ready-2496ED?style=flat-square&logo=docker&logoColor=white)](Dockerfile)
+[![Kubernetes Manifests](https://img.shields.io/badge/Kubernetes-Kustomize-326CE5?style=flat-square&logo=kubernetes&logoColor=white)](k8s/kustomization.yaml)
+[![CI Check](https://github.com/leoxurDev/LTSS.ai/actions/workflows/ci.yml/badge.svg)](.github/workflows/ci.yml)
 
-### 1. Django Authentication & Superuser Admin
-- Powered by Django Auth & Role Profiles (`Tech Lead`, `SRE`, `SME`, `Read-Only User`, `Administrator`).
-- No default or demo credentials — initialize a Superuser via `./venv/bin/python manage.py createsuperuser` or `/setup-superuser/` on first launch, then manage users and compressed DB assets at `/admin/`.
+[Quick Start](#-3-minute-local-quick-start-no-docker) • [User Guide (With Screenshots)](docs/USER_GUIDE.md) • [Deployment Guide (Local / Docker / K8s / Cloud)](docs/DEPLOYMENT_GUIDE.md) • [Architecture](docs/ARCHITECTURE.md) • [Changelog](CHANGELOG.md)
 
-### 2. Multi-tier Hierarchy: Applications & Sessions
-- **Applications:** Group enterprise systems (e.g., Core Banking System, Payment Gateway, Claims Engine).
-- **Sessions:** Organize multiple knowledge transfer sessions under each application with:
-  - Session Name
-  - Duration (auto-calculated from media or custom)
-  - Designated SME Name & SME Approval Email
-  - Status tracking (`Draft`, `Uploaded`, `Transcribed`, `Pending Approval`, `Approved`, `Changes Requested`)
-
-### 3. Flexible Media Ingestion
-- **Manual File Upload:** Video and audio files (`.mp4`, `.mkv`, `.webm`, `.mp3`, `.wav`, `.m4a`).
-- **Google Drive Integration:** Ingest shared Google Drive video links automatically.
-- **SharePoint / OneDrive Links:** Support for enterprise shared links.
-- **External Video URLs:** Download and process recordings from YouTube, Vimeo, or direct MP4 streams.
-- **Automatic Frame Extraction:** Powered by OpenCV (`cv2`) to capture key video snapshot frames at regular intervals.
-
-### 4. Google Gemini Multimodal Pipeline
-- **Multimodal Video & Audio Understanding:** Uploads recordings via Google Gemini File API to analyze visual UI actions, slides, code, diagrams, and spoken audio.
-- **Multimodal Transcripts:** Synchronized timestamps (`[01:23]`), speaker identification, verbatim spoken dialogue, and visual summary badges paired with screenshot images.
-- **System Understanding Document (SUD):**
-  - Executive summary and mission-critical business context
-  - High-level architecture with interactive **Mermaid.js** diagrams
-  - Core functional modules and component tables
-  - Data flows and transaction lifecycle **sequence diagrams**
-  - Security, auth protocols (OAuth2/JWT/mTLS), and infrastructure
-  - Operational gotchas, edge cases, and tribal knowledge
-- **Standard Operating Procedure (SOP):**
-  - Prerequisites and role access requirements
-  - Sequential step-by-step procedure with commands and expected outputs
-  - Verification probes and post-maintenance health checks
-  - Rollback instructions and escalation matrix
-
-### 5. Document Revision History & SME SMTP Approval Workflow
-- **In-Browser Markdown Editor:** Edit SUDs and SOPs directly in the UI.
-- **Automatic Diff Tracking:** Whenever an engineer edits a document, a unified line diff is computed and recorded with author notes and version incrementing.
-- **Automated SMTP Email Dispatch:**
-  - An email is automatically dispatched via SMTP to the designated Subject Matter Expert (SME).
-  - Includes a secure, tokenized review link (`/review/{token}`) and a summary of changes.
-- **Dedicated SME Sign-off Portal:**
-  - Token-based access (no password barrier for busy SMEs).
-  - Side-by-side unified diff view highlighting additions and deletions.
-  - One-click **"Approve & Sign Off"** or **"Request Changes / Revisions"** with comments.
-  - Automatically updates the application/session status and notifies the team.
-
-### 6. Interactive Settings & Configuration
-- **Google Gemini API Configuration:**
-  - Save your Google AI Studio API key securely.
-  - Model selection: `gemini-1.5-flash` (Recommended), `gemini-1.5-pro`, or `gemini-2.0-flash`.
-  - Built-in **"Test Gemini Connection"** button with live status verification.
-- **SMTP Server Configuration:**
-  - Host, Port (587 / 465), Username, Password / App Password.
-  - Sender email and sender display name.
-  - STARTTLS toggle.
-  - Built-in **"Send Test Email"** button to verify outbound email delivery.
+</div>
 
 ---
 
-## 🚀 Quick Start Guide
+## Why LTSS.ai?
 
-### 1. Launch the Application
-Run the startup script from the root directory:
+Engineering teams record hours of knowledge-transfer walkthroughs, onboarding calls, and technical tutorials that stay trapped in unsearchable videos. **LTSS.ai** solves this end-to-end:
+
+- **Zero Hallucinations & Progressive Clarity:** Generates transcripts, SOPs, and TUD books strictly grounded in what was taught in the video—written in a **3-layer Layman-to-Expert format** (*In Plain English* intuition -> *Step-by-Step Code & Visuals* -> *Expert Internals & Labs*).
+- **40%–87% DB Media Compression:** Automatically transcodes uploaded/linked videos (`FFmpeg H.264 + zlib`) and extracts deduplicated `WebP + zlib` keyframes directly into SQLite (`CompressedMedia`), streamed via **HTTP `206` Byte-Range** with zero loose media folder sprawl.
+- **Apple-Inspired Frosted Glass UI:** Translucent Light & Dark vibrancy surfaces, iOS/macOS-style frosted segmented tabs, responsive scaling from **Smartwatch (`<360px`) to 4K**, floating generation status capsule, and a matching **Frosted Django Admin Console** (`/admin/`).
+- **Self-Contained & Portable:** Every frontend asset (`Bootstrap 5`, `Alpine.js`, `HTMX`, `Lucide`, `Marked`, `Mermaid.js`) is self-hosted under `static/`—runs cleanly offline, on `localhost:8000`, in Docker, Kubernetes, or Cloud VMs.
+
+---
+
+## System Architecture
+
+```mermaid
+flowchart LR
+    subgraph SG_In["1. Media Ingestion & Compression"]
+        V["Video / YouTube / GDrive / SharePoint"] --> FF["FFmpeg H.264 + OpenCV WebP"]
+        FF --> DB["SQLite CompressedMedia BLOBs"]
+    end
+
+    subgraph SG_AI["2. Grounded Multimodal AI (Gemini)"]
+        DB -->|"Continuation Loop 00:00 -> End"| TR["Master Transcript"]
+        TR --> SOP["Layman-to-Expert Technical SOP"]
+        TR -->|"Topic Filter Modal"| TUD["Multi-Session TUD Book"]
+        TUD --> QUIZ["Assessments (90% Pass + SME Key)"]
+        TUD --> CHAT["Persistent Workspace AI Copilot"]
+    end
+
+    subgraph SG_Gov["3. Collaboration, Export & RBAC"]
+        SOP --> DIFF["Revision Diff + SME Email Approval"]
+        TUD --> EXP["DOCX & PDF Exports (Chrome PNG Charts)"]
+        CHAT --> COPY["Copy Code / Copy Diagram / Copy Answer"]
+    end
+```
+
+Deep architectural details & ER schema: **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**.
+
+---
+
+## Core Capabilities at a Glance
+
+| Module | What It Does |
+| :--- | :--- |
+| **Workspaces & Sessions** | Organize recordings cleanly by system/project; ingest via **Local File Upload**, **Google Drive**, **SharePoint/OneDrive**, or **YouTube / Direct URL**. |
+| **Full-Timeline Transcription** | Duration-aware Gemini File API transcription with automatic continuation passes so 15–60 minute videos never stop halfway; strips meme cutaways from screenshots. |
+| **Grounded SOP & Enrich AI** | Builds actionable practical SOPs strictly from transcript content—paired with plain-English purpose, annotated code, verification steps, and `flowchart TD` / `graph TD` diagrams. |
+| **Topic-Filtered TUD Books** | Scan session transcripts to exclude off-topic chatter, select only relevant engineering topics, and synthesize a comprehensive two-part reference book. |
+| **In-Place Visual Rich Editor** | Edit Transcripts, SOPs, and TUDs directly inside the rendered document (`H1–H3`, Bold, Italic, Lists, `+ Flowchart`) or toggle **Raw Markdown** with full version diffing. |
+| **Persistent Workspace Copilot** | Ask questions across all Workspace Transcripts, SOPs & TUD; page refreshes open a fresh **New Chat** while saving all prior threads under **Previous Chats** (`WorkspaceChatThread`). Includes one-click **Copy Answer**, **Copy Code**, and **Copy Diagram**. |
+| **Certification Assessments** | Mixed **Single-Choice**, **Multi-Select**, **Matching**, and **Case Studies** graded automatically at a **`90%` pass threshold** with **SME-only Answer Keys** + PDF/DOCX export. |
+| **Permanent Chart Exports** | Headless Chrome/Chromium renders Mermaid diagrams into permanent PNGs embedded cleanly alongside compressed DB screenshots inside `.docx` and `.pdf` exports. |
+| **RBAC & Governance** | Zero hardcoded demo passwords (`/setup-superuser/` onboarding), 5 RBAC roles (`Administrator`, `Tech Lead`, `SRE`, `SME`, `Read-Only User`), tokenized SMTP SME sign-off (`/review/<token>/`), and mandatory Technical-Purpose Usage Advisory gate. |
+
+---
+
+## Visual Walkthrough Preview
+
+| Technical Usage Gate & Workspaces Home | Workspace AI Copilot & Persistent Chats |
+| :---: | :---: |
+| ![Workspaces Home](docs/images/03-workspaces-home.png) | ![Workspace AI Copilot](docs/images/07-workspace-ai-copilot.png) |
+| **Session Technical SOP & Live Rich Editor** | **Settings, Model Latency Benchmark & Frosted Admin** |
+| ![Session SOP](docs/images/05-session-sop.png) | ![Settings Dark Mode](docs/images/09-settings-rbac.png) |
+
+**See all 10 screenshots and step-by-step instructions in [docs/USER_GUIDE.md](docs/USER_GUIDE.md).**
+
+---
+
+## Role-Based Access Control (RBAC)
+
+| Role | Access Summary |
+| :--- | :--- |
+| **Administrator / Superuser** | Full access: Workspaces, Sessions, AI Pipelines, Exports, Assessments + Answer Keys, Settings & User RBAC (`/settings/`), Django Admin (`/admin/`). |
+| **Tech Lead** | Create/delete Workspaces & Sessions, run AI pipelines, edit/approve requests, manage & view Assessments (including SME Key). |
+| **SRE** | Create Workspaces & Sessions, extract transcripts, generate/enrich SOPs, generate TUDs, take Assessments. |
+| **SME** | View all docs, participate in tokenized review sign-offs (`/review/<token>/`), view & export SME Assessment Answer Keys. |
+| **Read-Only User** | View Workspaces, Transcripts, SOPs & TUDs, download PDF/DOCX/MD, ask Workspace AI Copilot, take Assessments (`90%` pass). |
+
+---
+
+## 3-Minute Local Quick Start (No Docker)
+
+### macOS / Linux
 ```bash
+git clone https://github.com/leoxurDev/LTSS.ai.git
+cd LTSS.ai
+chmod +x run.sh
 ./run.sh
 ```
 
-Or run manually with the virtual environment:
-```bash
-source venv/bin/activate
+### Windows (PowerShell)
+```powershell
+git clone https://github.com/leoxurDev/LTSS.ai.git
+cd LTSS.ai
+python -m venv venv
+.\venv\Scripts\Activate.ps1
+pip install -r requirements.txt
 python manage.py migrate
 python manage.py createsuperuser
 python manage.py runserver 0.0.0.0:8000
 ```
 
-### 2. Access the Tool in Your Browser
-- Open: [http://localhost:8000/](http://localhost:8000/)
-- Django Superuser Admin: [http://localhost:8000/admin/](http://localhost:8000/admin/)
-- Sign in with your superuser account (or create one on first launch at `/setup-superuser/`).
-
-### 3. Configure Gemini API Key & SMTP Settings
-1. Navigate to **"Gemini & SMTP Settings"** in the top navigation bar (or visit [http://localhost:8000/settings](http://localhost:8000/settings)).
-2. Paste your Google Gemini API key from [Google AI Studio](https://aistudio.google.com/app/apikey).
-3. (Optional) Enter your SMTP server details (e.g., `smtp.gmail.com` with a 16-character Google App Password) to enable email approval dispatches to SMEs.
-4. Click **"Save All Configuration"**.
-
-### 4. Create an Application & Ingest Sessions
-1. Click **"New Application"** on the dashboard.
-2. Enter the Application Name (e.g., *Claims Processing Portal*) and SME default email.
-3. Open the application and click **"Add Session"**.
-4. Choose your ingestion source:
-   - File Upload (video/audio)
-   - Google Drive share link
-   - SharePoint link
-   - Video URL (YouTube, Vimeo, etc.)
-5. Click **"Create & Ingest Session"**.
-6. Inside the session workspace, click **"Run Gemini Multimodal Extraction"** (or **"Populate Demo Data"** for instant sample verification).
-7. Inspect the **Multimodal Transcript**, the rendered **SUD**, and the **SOP**.
-8. Edit any document section, save with author notes, and watch the SME approval workflow dispatch via SMTP!
+Then open **`http://localhost:8000/`**:
+1. Initialize your Superuser at `/setup-superuser/` (if not created via CLI) and click **`I Acknowledge & Proceed`**.
+2. Go to **Settings & Roles** (`/settings/`), enter your [Google AI Studio Gemini API Key](https://aistudio.google.com/app/apikey), click **Test AI Reachability & Speed**, select the fastest reachable model, and click **Save All Settings**.
 
 ---
 
-## 📁 Project Architecture
+## Docker & Kubernetes Quick Start
 
+### Docker Compose (Single Command)
+```bash
+cp .env.example .env
+docker compose up -d --build
+# Create superuser cleanly (or visit http://localhost:8000/setup-superuser/)
+docker compose exec ltss-ai python manage.py createsuperuser
 ```
-LTSS_tool/
-├── app/
-│   ├── config.py             # Settings manager (Gemini API key, SMTP credentials)
-│   ├── database.py           # SQLite engine & session management
-│   ├── models.py             # SQLAlchemy models (User, Application, Session, Documents, Revisions, Approvals)
+
+### Local Kubernetes (`Minikube` / `Kind` / `Docker Desktop`)
+```bash
+docker build -t ltss-ai:latest .
+kubectl apply -k k8s/
+kubectl -n ltss-ai port-forward svc/ltss-ai 8000:80
+```
+Open **`http://localhost:8000/`**!
+
+For **AWS (EKS/EC2)**, **Google Cloud (GKE)**, **Azure (AKS)**, NGINX HTTPS configuration, backups, and troubleshooting, follow the complete **[Deployment Guide](docs/DEPLOYMENT_GUIDE.md)**.
+
+---
+
+## Repository Structure
+
+```text
+LTSS.ai/
+├── ltss_project/               # Django settings, root URL routing, WSGI/ASGI entrypoints
+├── core/                       # Primary Django application
+│   ├── models.py               # Workspace, Session, CompressedMedia, Document, Assessment, WorkspaceChatThread
+│   ├── views.py                # Auth, RBAC, streaming, AI orchestration, exports, assessments, chat APIs
+│   ├── permissions.py          # Role permissions matrix (admin, lead, sre, sme, readonly)
+│   ├── admin.py                # Superuser Django Admin registrations
 │   ├── services/
-│   │   ├── auth_service.py       # Password hashing, tokens & authentication
-│   │   ├── diff_service.py       # Unified diff computation & HTML styling
-│   │   ├── gemini_service.py     # Gemini Multimodal API calls & SUD/SOP prompts
-│   │   ├── ingestion_service.py  # Video frame extraction (OpenCV) & URL downloads
-│   │   └── smtp_service.py       # SMTP email dispatcher & SME notifications
-│   └── templates/
-│       ├── base.html             # Common layout, Tailwind CSS, Marked.js & Mermaid.js
-│       ├── login.html            # User authentication screen
-│       ├── dashboard.html        # Applications list & metrics
-│       ├── application_detail.html # Sessions management & ingestion modal
-│       ├── session_detail.html   # 4-tab workspace (Transcript, SUD, SOP, Revisions)
-│       ├── settings.html         # Gemini & SMTP configuration with test buttons
-│       └── sme_review.html       # Tokenized SME approval portal with diff viewer
-├── static/
-│   ├── uploads/              # Ingested recordings
-│   └── frames/               # Extracted video frame screenshots
-├── main.py                   # FastAPI server entry point and API routes
-├── requirements.txt          # Python dependencies
-├── run.sh                    # One-click execution script
-└── ltss_tool.db              # SQLite persistent database
+│   │   ├── media_compression.py# FFmpeg H.264 + zlib video & WebP Q72 keyframe DB compression
+│   │   ├── chart_renderer.py   # Cross-platform headless Chrome/Chromium Mermaid-to-PNG renderer
+│   │   └── pipeline.py         # Background video ingestion & continuation pipeline
+│   ├── templates/              # Apple-inspired Frosted Glass templates + Frosted Django Admin overrides
+│   ├── migrations/             # Django schema migrations (0001..0004)
+│   └── tests.py                # Automated RBAC, media compression, export & Copilot test suite
+├── app/services/               # Gemini REST, Mermaid bracket-depth sanitizer, PDF/DOCX export, diff & SMTP
+├── static/                     # Self-hosted Bootstrap 5, Alpine.js, HTMX, Lucide, Marked, Mermaid + Glass CSS
+├── k8s/                        # Production Kubernetes manifests + Kustomize configuration
+├── docs/                       # USER_GUIDE.md, DEPLOYMENT_GUIDE.md, ARCHITECTURE.md & 10 UI screenshots
+├── .github/                    # GitHub Actions CI + Issue/PR templates
+├── Dockerfile                  # Python 3.11 + FFmpeg + Chromium + Gunicorn container build
+├── docker-compose.yml          # One-command container orchestration with persistent ./data SQLite volume
+├── requirements.txt            # Python dependencies
+├── run.sh                      # One-step macOS/Linux local launch script
+├── CHANGELOG.md                # Release history (v1.0.0 -> v3.1.0)
+├── CONTRIBUTING.md             # Developer setup & contribution checklist
+└── SECURITY.md                 # Security architecture & production hardening policy
 ```
+
+---
+
+## Running Tests & CI Verification
+
+```bash
+./venv/bin/python manage.py check
+./venv/bin/python manage.py test core --verbosity=2
+```
+
+GitHub Actions automatically runs Django system checks, database migrations, and the full `core` test suite on every push via [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
