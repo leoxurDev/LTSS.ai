@@ -3,18 +3,31 @@
 import hashlib
 import json
 import re
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Dict, List, Optional
 
 from app.config import get_setting
 
+TRANSLATION_FAST_MODEL = "gemini-flash-lite-latest"
+
 SUPPORTED_LANGUAGES: List[Dict[str, Any]] = [
     {"code": "en", "english_name": "English", "native_name": "English", "bcp47": "en-US", "rtl": False},
+    {"code": "ta", "english_name": "Tamil", "native_name": "தமிழ்", "bcp47": "ta-IN", "rtl": False},
+    {"code": "hi", "english_name": "Hindi", "native_name": "हिन्दी", "bcp47": "hi-IN", "rtl": False},
+    {"code": "te", "english_name": "Telugu", "native_name": "తెలుగు", "bcp47": "te-IN", "rtl": False},
+    {"code": "kn", "english_name": "Kannada", "native_name": "ಕನ್ನಡ", "bcp47": "kn-IN", "rtl": False},
+    {"code": "ml", "english_name": "Malayalam", "native_name": "മലയാളം", "bcp47": "ml-IN", "rtl": False},
+    {"code": "mr", "english_name": "Marathi", "native_name": "मराठी", "bcp47": "mr-IN", "rtl": False},
+    {"code": "bn", "english_name": "Bengali", "native_name": "বাংলা", "bcp47": "bn-IN", "rtl": False},
+    {"code": "gu", "english_name": "Gujarati", "native_name": "ગુજરાતી", "bcp47": "gu-IN", "rtl": False},
+    {"code": "pa", "english_name": "Punjabi", "native_name": "ਪੰਜਾਬੀ", "bcp47": "pa-IN", "rtl": False},
+    {"code": "or", "english_name": "Odia", "native_name": "ଓଡ଼ିଆ", "bcp47": "or-IN", "rtl": False},
+    {"code": "ur", "english_name": "Urdu", "native_name": "اردو", "bcp47": "ur-IN", "rtl": True},
     {"code": "es", "english_name": "Spanish", "native_name": "Español", "bcp47": "es-ES", "rtl": False},
     {"code": "fr", "english_name": "French", "native_name": "Français", "bcp47": "fr-FR", "rtl": False},
     {"code": "de", "english_name": "German", "native_name": "Deutsch", "bcp47": "de-DE", "rtl": False},
     {"code": "pt", "english_name": "Portuguese", "native_name": "Português", "bcp47": "pt-BR", "rtl": False},
-    {"code": "hi", "english_name": "Hindi", "native_name": "हिन्दी", "bcp47": "hi-IN", "rtl": False},
-    {"code": "ta", "english_name": "Tamil", "native_name": "தமிழ்", "bcp47": "ta-IN", "rtl": False},
     {"code": "ja", "english_name": "Japanese", "native_name": "日本語", "bcp47": "ja-JP", "rtl": False},
     {"code": "zh-CN", "english_name": "Chinese (Simplified)", "native_name": "简体中文", "bcp47": "zh-CN", "rtl": False},
     {"code": "ko", "english_name": "Korean", "native_name": "한국어", "bcp47": "ko-KR", "rtl": False},
@@ -76,6 +89,7 @@ _UI_BASE_EN: Dict[str, str] = {
     "master_transcript": "Master Transcript",
     "technical_sop": "Technical SOP",
     "keyframes": "Keyframes",
+    "translating_live": "Localizing content...",
 }
 
 UI_TRANSLATIONS: Dict[str, Dict[str, str]] = {
@@ -300,6 +314,173 @@ UI_TRANSLATIONS: Dict[str, Dict[str, str]] = {
         "save_language": "மொழியைச் சேமி",
         "language_saved": "உங்கள் மொழி விருப்பம் புதுப்பிக்கப்பட்டது.",
         "platform_default_lang": "தளத்தின் இயல்புநிலை மொழி",
+        "translating_live": "தமிழில் மொழிபெயர்க்கிறது...",
+    },
+    "te": {
+        "nav_workspaces": "వర్క్‌స్పేస్‌లు",
+        "nav_courses": "కోర్సులు",
+        "nav_my_courses": "నా కోర్సులు",
+        "nav_tracking": "తప్పనిసరి ట్రాకింగ్",
+        "nav_settings": "సెట్టింగ్‌లు & పాత్రలు",
+        "nav_preferences": "భాష & ప్రొఫైల్",
+        "academy_badge": "లెర్నింగ్ అకాడమీ",
+        "courses_hero_title": "నిర్మాణాత్మక సాంకేతిక కోర్సులు",
+        "search_placeholder": "కోర్సు, టెక్నాలజీ లేదా శీర్షికను వెతకండి...",
+        "search_btn": "వెతకండి",
+        "open_course": "కోర్సు ప్రారంభించండి",
+        "continue_course": "కొనసాగించండి",
+        "certificate": "సర్టిఫికెట్",
+        "view_certificate": "సర్టిఫికెట్ చూడండి",
+        "download_pdf_cert": "PDF సర్టిఫికెట్ డౌన్‌లోడ్",
+        "certificate_title": "పూర్తి చేసిన సర్టిఫికెట్",
+        "course_syllabus": "కోర్సు సిలబస్",
+        "video_lessons": "వీడియో పాఠాలు & SOP",
+        "tud_book": "ఆర్కిటెక్చర్ బుక్ (TUD)",
+        "audio_briefing": "ఆడియో సారాంశం",
+        "flashcards": "ఫ్లాష్‌కార్డ్స్",
+        "visual_gallery": "దృశ్య గ్యాలరీ",
+        "cert_exam": "సర్టిఫికేషన్ పరీక్ష",
+        "mark_complete_next": "పూర్తయినట్లు గుర్తించి తదుపరి",
+        "dub_audio_label": "వాయిస్ & సబ్‌టైటిల్స్ భాష",
+        "dub_enable": "ఎంచుకున్న భాషలో వినండి",
+        "dub_playing": "ఎంచుకున్న భాష ఆడియో సక్రియం",
+        "preferences_title": "భాష & వినియోగదారు ప్రాధాన్యతలు",
+        "save_language": "భాషను సేవ్ చేయండి",
+        "language_saved": "మీ భాష ప్రాధాన్యత నవీకరించబడింది.",
+        "platform_default_lang": "ప్లాట్‌ఫారమ్ డిఫాల్ట్ భాష",
+        "translating_live": "తెలుగులోకి అనువదిస్తోంది...",
+    },
+    "kn": {
+        "nav_workspaces": "ಕಾರ್ಯಕ್ಷೇತ್ರಗಳು",
+        "nav_courses": "ಕೋರ್ಸ್‌ಗಳು",
+        "nav_my_courses": "ನನ್ನ ಕೋರ್ಸ್‌ಗಳು",
+        "nav_tracking": "ಕಡ್ಡಾಯ ಟ್ರ್ಯಾಕಿಂಗ್",
+        "nav_settings": "ಸೆಟ್ಟಿಂಗ್‌ಗಳು ಮತ್ತು ಪಾತ್ರಗಳು",
+        "nav_preferences": "ಭಾಷೆ ಮತ್ತು ಪ್ರೊಫೈಲ್",
+        "academy_badge": "ಕಲಿಕಾ ಅಕಾಡೆಮಿ",
+        "courses_hero_title": "ರಚನಾತ್ಮಕ ತಾಂತ್ರಿಕ ಕೋರ್ಸ್‌ಗಳು",
+        "search_btn": "ಹುಡುಕಿ",
+        "open_course": "ಕೋರ್ಸ್ ತೆರೆಯಿರಿ",
+        "continue_course": "ಮುಂದುವರಿಸಿ",
+        "certificate": "ಪ್ರಮಾಣಪತ್ರ",
+        "view_certificate": "ಪ್ರಮಾಣಪತ್ರ ವೀಕ್ಷಿಸಿ",
+        "download_pdf_cert": "PDF ಪ್ರಮಾಣಪತ್ರ ಡೌನ್‌ಲೋಡ್",
+        "certificate_title": "ಪೂರ್ಣಗೊಳಿಸುವಿಕೆ ಪ್ರಮಾಣಪತ್ರ",
+        "video_lessons": "ವೀಡಿಯೊ ಪಾಠಗಳು ಮತ್ತು SOP",
+        "tud_book": "ಆರ್ಕಿಟೆಕ್ಚರ್ ಪುಸ್ತಕ (TUD)",
+        "audio_briefing": "ಆಡಿಯೋ ಸಾರಾಂಶ",
+        "flashcards": "ಫ್ಲ್ಯಾಶ್‌ಕಾರ್ಡ್‌ಗಳು",
+        "visual_gallery": "ದೃಶ್ಯ ಗ್ಯಾಲರಿ",
+        "cert_exam": "ಪ್ರಮಾಣೀಕರಣ ಪರೀಕ್ಷೆ",
+        "dub_enable": "ಆಯ್ದ ಭಾಷೆಯಲ್ಲಿ ಕೇಳಿ",
+        "preferences_title": "ಭಾಷೆ ಮತ್ತು ಬಳಕೆದಾರ ಆದ್ಯತೆಗಳು",
+        "save_language": "ಭಾಷೆ ಉಳಿಸಿ",
+        "translating_live": "ಕನ್ನಡಕ್ಕೆ ಅನುವಾದಿಸುತ್ತಿದೆ...",
+    },
+    "ml": {
+        "nav_workspaces": "വർക്ക്‌സ്‌പെയ്‌സുകൾ",
+        "nav_courses": "കോഴ്‌സുകൾ",
+        "nav_my_courses": "എന്റെ കോഴ്‌സുകൾ",
+        "nav_tracking": "നിർബന്ധിത ട്രാക്കിംഗ്",
+        "nav_settings": "ക്രമീകരണങ്ങൾ & റോളുകൾ",
+        "nav_preferences": "ഭാഷയും പ്രൊഫൈലും",
+        "academy_badge": "ലേണിംഗ് അക്കാദമി",
+        "courses_hero_title": "ഘടനാപരമായ സാങ്കേതിക കോഴ്‌സുകൾ",
+        "search_btn": "തിരയുക",
+        "open_course": "കോഴ്‌സ് തുറക്കുക",
+        "continue_course": "തുടരുക",
+        "certificate": "സർട്ടിഫിക്കറ്റ്",
+        "view_certificate": "സർട്ടിഫിക്കറ്റ് കാണുക",
+        "download_pdf_cert": "PDF സർട്ടിഫിക്കറ്റ് ഡൗൺലോഡ്",
+        "certificate_title": "പൂർത്തീകരണ സർട്ടിഫിക്കറ്റ്",
+        "video_lessons": "വീഡിയോ പാഠങ്ങൾ & SOP",
+        "tud_book": "ആർക്കിടെക്ചർ പുസ്തകം (TUD)",
+        "audio_briefing": "ഓഡിയോ സംഗ്രഹം",
+        "flashcards": "ഫ്ലാഷ്‌കാർഡുകൾ",
+        "visual_gallery": "വിഷ്വൽ ഗാലറി",
+        "cert_exam": "സർട്ടിഫിക്കേഷൻ പരീക്ഷ",
+        "dub_enable": "തിരഞ്ഞെടുത്ത ഭാഷയിൽ കേൾക്കുക",
+        "preferences_title": "ഭാഷയും മുൻഗണനകളും",
+        "save_language": "ഭാഷ സംരക്ഷിക്കുക",
+        "translating_live": "മലയാളത്തിലേക്ക് വിവർത്തനം ചെയ്യുന്നു...",
+    },
+    "mr": {
+        "nav_workspaces": "कार्यक्षेत्रे",
+        "nav_courses": "अभ्यासक्रम",
+        "nav_my_courses": "माझे अभ्यासक्रम",
+        "nav_preferences": "भाषा आणि प्रोफाइल",
+        "academy_badge": "लर्निंग अकॅडमी",
+        "courses_hero_title": "संरचित तांत्रिक अभ्यासक्रम",
+        "open_course": "अभ्यासक्रम उघडा",
+        "dub_enable": "निवडलेल्या भाषेत ऐका",
+        "preferences_title": "भाषा आणि प्राधान्ये",
+        "save_language": "भाषा जतन करा",
+        "translating_live": "मराठीत भाषांतर होत आहे...",
+    },
+    "bn": {
+        "nav_workspaces": "ওয়ার্কস্পেস",
+        "nav_courses": "কোর্সসমূহ",
+        "nav_my_courses": "আমার কোর্স",
+        "nav_preferences": "ভাষা ও প্রোফাইল",
+        "academy_badge": "লার্নিং একাডেমি",
+        "courses_hero_title": "কাঠামোগত কারিগরি কোর্স",
+        "open_course": "কোর্স খুলুন",
+        "dub_enable": "নির্বাচিত ভাষায় শুনুন",
+        "preferences_title": "ভাষা এবং পছন্দসমূহ",
+        "save_language": "ভাষা সংরক্ষণ করুন",
+        "translating_live": "বাংলায় অনুবাদ করা হচ্ছে...",
+    },
+    "gu": {
+        "nav_workspaces": "કાર્યક્ષેત્રો",
+        "nav_courses": "અભ્યાસક્રમો",
+        "nav_my_courses": "મારા અભ્યાસક્રમો",
+        "nav_preferences": "ભાષા અને પ્રોફાઇલ",
+        "academy_badge": "લર્નિંગ એકેડેમી",
+        "courses_hero_title": "માળખાકીય ટેકનિકલ અભ્યાસક્રમો",
+        "open_course": "કોર્સ ખોલો",
+        "dub_enable": "પસંદ કરેલી ભાષામાં સાંભળો",
+        "preferences_title": "ભાષા અને પસંદગીઓ",
+        "save_language": "ભાષા સાચવો",
+        "translating_live": "ગુજરાતીમાં અનુવાદ થઈ રહ્યો છે...",
+    },
+    "pa": {
+        "nav_workspaces": "ਵਰਕਸਪੇਸ",
+        "nav_courses": "ਕੋਰਸ",
+        "nav_my_courses": "ਮੇਰੇ ਕੋਰਸ",
+        "nav_preferences": "ਭਾਸ਼ਾ ਅਤੇ ਪ੍ਰੋਫਾਈਲ",
+        "academy_badge": "ਲਰਨਿੰਗ ਅਕੈਡਮੀ",
+        "courses_hero_title": "ਢਾਂਚਾਗਤ ਤਕਨੀਕੀ ਕੋਰਸ",
+        "open_course": "ਕੋਰਸ ਖੋਲ੍ਹੋ",
+        "dub_enable": "ਚੁਣੀ ਭਾਸ਼ਾ ਵਿੱਚ ਸੁਣੋ",
+        "preferences_title": "ਭਾਸ਼ਾ ਅਤੇ ਤਰਜੀਹਾਂ",
+        "save_language": "ਭਾਸ਼ਾ ਸੰਭਾਲੋ",
+        "translating_live": "ਪੰਜਾਬੀ ਵਿੱਚ ਅਨੁਵਾਦ ਹੋ ਰਿਹਾ ਹੈ...",
+    },
+    "or": {
+        "nav_workspaces": "ୱାର୍କସ୍ପେସ୍",
+        "nav_courses": "ପାଠ୍ୟକ୍ରମ",
+        "nav_my_courses": "ମୋର ପାଠ୍ୟକ୍ରମ",
+        "nav_preferences": "ଭାଷା ଏବଂ ପ୍ରୋଫାଇଲ୍",
+        "academy_badge": "ଲର୍ନିଂ ଏକାଡେମୀ",
+        "courses_hero_title": "ସଂଗଠିତ ବୈଷୟିକ ପାଠ୍ୟକ୍ରମ",
+        "open_course": "ପାଠ୍ୟକ୍ରମ ଖୋଲନ୍ତୁ",
+        "dub_enable": "ମନୋନୀତ ଭାଷାରେ ଶୁଣନ୍ତୁ",
+        "preferences_title": "ଭାଷା ଏବଂ ପସନ୍ଦ",
+        "save_language": "ଭାଷା ସଞ୍ଚୟ କରନ୍ତୁ",
+        "translating_live": "ଓଡ଼ିଆରେ ଅନୁବାଦ ହେଉଛି...",
+    },
+    "ur": {
+        "nav_workspaces": "ورک اسپیس",
+        "nav_courses": "کورسز",
+        "nav_my_courses": "میرے کورسز",
+        "nav_preferences": "زبان اور پروفائل",
+        "academy_badge": "لرننگ اکیڈمی",
+        "courses_hero_title": "منظم تکنیکی کورسز",
+        "open_course": "کورس کھولیں",
+        "dub_enable": "منتخب زبان میں سنیں",
+        "preferences_title": "زبان اور ترجیحات",
+        "save_language": "زبان محفوظ کریں",
+        "translating_live": "اردو میں ترجمہ ہو رہا ہے...",
     },
     "ja": {
         "nav_workspaces": "ワークスペース",
@@ -481,13 +662,30 @@ def _hash_payload(payload: str, prefix: str = "") -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
+_DB_CACHE_LOCK = threading.Lock()
+
+
+def _is_in_memory_db() -> bool:
+    try:
+        from django.db import connection
+
+        name = str(connection.settings_dict.get("NAME") or "")
+        return name == ":memory:" or name.startswith("file:memorydb")
+    except Exception:
+        return False
+
+
 def _cache_get(content_hash: str, target_lang: str) -> Optional[str]:
     from core.models import TranslationCache
 
-    row = TranslationCache.objects.filter(
-        content_hash=content_hash, target_language=target_lang
-    ).first()
-    return row.translated_text if row else None
+    try:
+        with _DB_CACHE_LOCK:
+            row = TranslationCache.objects.filter(
+                content_hash=content_hash, target_language=target_lang
+            ).first()
+            return row.translated_text if row else None
+    except Exception:
+        return None
 
 
 def _cache_set(content_hash: str, target_lang: str, kind: str, translated_text: str) -> None:
@@ -495,11 +693,77 @@ def _cache_set(content_hash: str, target_lang: str, kind: str, translated_text: 
         return
     from core.models import TranslationCache
 
-    TranslationCache.objects.update_or_create(
-        content_hash=content_hash,
-        target_language=target_lang,
-        defaults={"content_kind": kind[:40], "translated_text": translated_text},
-    )
+    try:
+        with _DB_CACHE_LOCK:
+            TranslationCache.objects.update_or_create(
+                content_hash=content_hash,
+                target_language=target_lang,
+                defaults={"content_kind": kind[:40], "translated_text": translated_text},
+            )
+    except Exception:
+        pass
+
+
+def translate_markdown_network_only(text: str, target_lang: str) -> Optional[str]:
+    """Pure HTTP Gemini translation (ZERO DB queries; safe for ThreadPoolExecutor workers)."""
+    norm = normalize_language_code(target_lang)
+    if not text or not text.strip() or _should_skip_english_api_call(text, norm) or not _has_gemini_key():
+        return None
+    lang_meta = get_language_meta(norm)
+    protected, tokens = _protect_code_and_media(text)
+    prompt = f"""Translate the following Markdown technical documentation accurately into {lang_meta['english_name']} ({lang_meta['native_name']}).
+
+CRITICAL PRESERVATION RULES:
+1. Keep ALL placeholder tokens like [[LTSS_CODE_0]], [[LTSS_IMG_1]] EXACTLY unchanged on their exact lines.
+2. Keep Markdown formatting (# headings, tables |---|---|, bold **...**, lists, blockquotes >) clean and valid.
+3. Preserve exact technical product names, API endpoints, CLI flags, inline `code`, and file paths verbatim.
+4. Return ONLY the translated Markdown without extra preamble or wrapping code fences.
+
+SOURCE MARKDOWN:
+{protected[:55000]}
+"""
+    try:
+        from app.services.gemini_service import call_gemini_rest
+        from app.services.mermaid_service import sanitize_markdown_mermaid
+
+        translated_raw, _ = call_gemini_rest(
+            [{"text": prompt}], requested_model=TRANSLATION_FAST_MODEL
+        )
+        restored = _restore_tokens((translated_raw or "").strip(), tokens)
+        if restored:
+            return sanitize_markdown_mermaid(restored)
+    except Exception:
+        pass
+    return None
+
+
+def translate_string_batch_network_only(items: List[str], target_lang: str) -> Optional[List[str]]:
+    """Pure HTTP Gemini JSON array translation (ZERO DB queries; safe for ThreadPoolExecutor)."""
+    norm = normalize_language_code(target_lang)
+    if not items or _should_skip_english_api_call(" ".join(items[:8]), norm) or not _has_gemini_key():
+        return None
+    lang_meta = get_language_meta(norm)
+    serialized = json.dumps(items, ensure_ascii=False)
+    prompt = f"""Translate EVERY string in this JSON array into {lang_meta['english_name']} ({lang_meta['native_name']}).
+Return ONLY a valid JSON array of the EXACT SAME LENGTH ({len(items)} elements), preserving technical terms, code snippets, and placeholders accurately.
+
+INPUT JSON ARRAY:
+{serialized[:45000]}
+"""
+    try:
+        from app.services.gemini_service import call_gemini_rest
+
+        raw_res, _ = call_gemini_rest(
+            [{"text": prompt}],
+            requested_model=TRANSLATION_FAST_MODEL,
+            response_mime_type="application/json",
+        )
+        parsed = _extract_json_payload(raw_res)
+        if isinstance(parsed, list) and len(parsed) == len(items):
+            return [str(x) for x in parsed]
+    except Exception:
+        pass
+    return None
 
 
 def _has_gemini_key() -> bool:
@@ -569,7 +833,50 @@ def _should_skip_english_api_call(sample_text: str, target_lang: str) -> bool:
     return not any(ord(ch) > 127 for ch in (sample_text or "")[:1500])
 
 
-def translate_markdown_cached(text: str, target_lang: str, kind: str = "markdown") -> str:
+_IN_FLIGHT_GUARD_LOCK = threading.Lock()
+_IN_FLIGHT_EVENTS: Dict[str, threading.Event] = {}
+
+
+def _acquire_translation_slot(key: str):
+    """Deduplicate concurrent identical translation calls across views and background warmers."""
+    wait_ev = None
+    with _IN_FLIGHT_GUARD_LOCK:
+        existing = _IN_FLIGHT_EVENTS.get(key)
+        if existing is not None:
+            wait_ev = existing
+        else:
+            ev = threading.Event()
+            _IN_FLIGHT_EVENTS[key] = ev
+            return ev, True
+    wait_ev.wait(timeout=45.0)
+    return None, False
+
+
+def _release_translation_slot(key: str, ev: Optional[threading.Event]) -> None:
+    if ev is None:
+        return
+    with _IN_FLIGHT_GUARD_LOCK:
+        _IN_FLIGHT_EVENTS.pop(key, None)
+        ev.set()
+
+
+def needs_translation_api(text: str, target_lang: str, prefix: str = "md:markdown") -> bool:
+    """Return True only when text needs an uncached translation request."""
+    norm = normalize_language_code(target_lang)
+    if not text or not text.strip():
+        return False
+    if _should_skip_english_api_call(text, norm) or not _has_gemini_key():
+        return False
+    chash = _hash_payload(text, prefix=prefix)
+    return _cache_get(chash, norm) is None
+
+
+def translate_markdown_cached(
+    text: str,
+    target_lang: str,
+    kind: str = "markdown",
+    cache_only: bool = False,
+) -> str:
     """Translate Markdown document cleanly while preserving code blocks and /media/db/ screenshots."""
     norm = normalize_language_code(target_lang)
     if not text or not text.strip():
@@ -580,12 +887,19 @@ def translate_markdown_cached(text: str, target_lang: str, kind: str = "markdown
     if cached is not None:
         return cached
 
-    if _should_skip_english_api_call(text, norm) or not _has_gemini_key():
+    if cache_only or _should_skip_english_api_call(text, norm) or not _has_gemini_key():
         return text
 
-    lang_meta = get_language_meta(norm)
-    protected, tokens = _protect_code_and_media(text)
-    prompt = f"""Translate the following Markdown technical documentation accurately into {lang_meta['english_name']} ({lang_meta['native_name']}).
+    slot_key = f"{chash}:{norm}"
+    ev, is_leader = _acquire_translation_slot(slot_key)
+    if not is_leader:
+        cached_after = _cache_get(chash, norm)
+        return cached_after if cached_after is not None else text
+
+    try:
+        lang_meta = get_language_meta(norm)
+        protected, tokens = _protect_code_and_media(text)
+        prompt = f"""Translate the following Markdown technical documentation accurately into {lang_meta['english_name']} ({lang_meta['native_name']}).
 
 CRITICAL PRESERVATION RULES:
 1. Keep ALL placeholder tokens like [[LTSS_CODE_0]], [[LTSS_IMG_1]] EXACTLY unchanged on their exact lines.
@@ -596,11 +910,12 @@ CRITICAL PRESERVATION RULES:
 SOURCE MARKDOWN:
 {protected[:55000]}
 """
-    try:
         from app.services.gemini_service import call_gemini_rest
         from app.services.mermaid_service import sanitize_markdown_mermaid
 
-        translated_raw, _ = call_gemini_rest([{"text": prompt}])
+        translated_raw, _ = call_gemini_rest(
+            [{"text": prompt}], requested_model=TRANSLATION_FAST_MODEL
+        )
         restored = _restore_tokens((translated_raw or "").strip(), tokens)
         if restored:
             final_md = sanitize_markdown_mermaid(restored)
@@ -608,10 +923,17 @@ SOURCE MARKDOWN:
             return final_md
     except Exception:
         pass
+    finally:
+        _release_translation_slot(slot_key, ev)
     return text
 
 
-def translate_plain_text_cached(text: str, target_lang: str, kind: str = "text") -> str:
+def translate_plain_text_cached(
+    text: str,
+    target_lang: str,
+    kind: str = "text",
+    cache_only: bool = False,
+) -> str:
     norm = normalize_language_code(target_lang)
     if not text or not text.strip():
         return text or ""
@@ -619,8 +941,14 @@ def translate_plain_text_cached(text: str, target_lang: str, kind: str = "text")
     cached = _cache_get(chash, norm)
     if cached is not None:
         return cached
-    if _should_skip_english_api_call(text, norm) or not _has_gemini_key():
+    if cache_only or _should_skip_english_api_call(text, norm) or not _has_gemini_key():
         return text
+
+    slot_key = f"{chash}:{norm}"
+    ev, is_leader = _acquire_translation_slot(slot_key)
+    if not is_leader:
+        cached_after = _cache_get(chash, norm)
+        return cached_after if cached_after is not None else text
 
     lang_meta = get_language_meta(norm)
     prompt = (
@@ -630,17 +958,24 @@ def translate_plain_text_cached(text: str, target_lang: str, kind: str = "text")
     try:
         from app.services.gemini_service import call_gemini_rest
 
-        res, _ = call_gemini_rest([{"text": prompt}])
+        res, _ = call_gemini_rest([{"text": prompt}], requested_model=TRANSLATION_FAST_MODEL)
         cleaned = (res or "").strip()
         if cleaned:
             _cache_set(chash, norm, kind, cleaned)
             return cleaned
     except Exception:
         pass
+    finally:
+        _release_translation_slot(slot_key, ev)
     return text
 
 
-def _translate_string_batch(items: List[str], target_lang: str, kind: str = "batch") -> List[str]:
+def _translate_string_batch(
+    items: List[str],
+    target_lang: str,
+    kind: str = "batch",
+    cache_only: bool = False,
+) -> List[str]:
     norm = normalize_language_code(target_lang)
     if not items:
         return []
@@ -656,7 +991,20 @@ def _translate_string_batch(items: List[str], target_lang: str, kind: str = "bat
         except Exception:
             pass
 
-    if _should_skip_english_api_call(" ".join(items[:8]), norm) or not _has_gemini_key():
+    if cache_only or _should_skip_english_api_call(" ".join(items[:8]), norm) or not _has_gemini_key():
+        return list(items)
+
+    slot_key = f"{chash}:{norm}"
+    ev, is_leader = _acquire_translation_slot(slot_key)
+    if not is_leader:
+        cached_after = _cache_get(chash, norm)
+        if cached_after is not None:
+            try:
+                parsed = json.loads(cached_after)
+                if isinstance(parsed, list) and len(parsed) == len(items):
+                    return [str(x) for x in parsed]
+            except Exception:
+                pass
         return list(items)
 
     lang_meta = get_language_meta(norm)
@@ -669,7 +1017,11 @@ INPUT JSON ARRAY:
     try:
         from app.services.gemini_service import call_gemini_rest
 
-        raw_res, _ = call_gemini_rest([{"text": prompt}], response_mime_type="application/json")
+        raw_res, _ = call_gemini_rest(
+            [{"text": prompt}],
+            requested_model=TRANSLATION_FAST_MODEL,
+            response_mime_type="application/json",
+        )
         parsed = _extract_json_payload(raw_res)
         if isinstance(parsed, list) and len(parsed) == len(items):
             out = [str(x) for x in parsed]
@@ -677,7 +1029,60 @@ INPUT JSON ARRAY:
             return out
     except Exception:
         pass
+    finally:
+        _release_translation_slot(slot_key, ev)
     return list(items)
+
+
+def batch_translate_labels_cached(
+    labels: List[str],
+    target_lang: str,
+    kind: str = "ui_labels",
+    cache_only: bool = False,
+) -> Dict[str, str]:
+    """Resolve a map {orig_label -> translated_label} using 1 bulk SQLite lookup + 1 batched API call."""
+    norm = normalize_language_code(target_lang)
+    unique = []
+    seen = set()
+    for lbl in labels:
+        s = (lbl or "").strip()
+        if s and s not in seen:
+            seen.add(s)
+            unique.append(s)
+    if not unique:
+        return {}
+
+    from core.models import TranslationCache
+
+    hash_to_orig = {_hash_payload(s, prefix=f"txt:{kind}"): s for s in unique}
+    existing_rows = TranslationCache.objects.filter(
+        content_hash__in=list(hash_to_orig.keys()),
+        target_language=norm,
+    ).values_list("content_hash", "translated_text")
+
+    out: Dict[str, str] = {s: s for s in unique}
+    hit_hashes = set()
+    for chash, trans_txt in existing_rows:
+        orig = hash_to_orig.get(chash)
+        if orig and trans_txt:
+            out[orig] = trans_txt
+            hit_hashes.add(chash)
+
+    missing = [orig for h, orig in hash_to_orig.items() if h not in hit_hashes]
+    if (
+        cache_only
+        or not missing
+        or _should_skip_english_api_call(" ".join(missing[:8]), norm)
+        or not _has_gemini_key()
+    ):
+        return out
+
+    translated_missing = _translate_string_batch(missing, norm, kind=kind, cache_only=False)
+    for orig, tr in zip(missing, translated_missing):
+        if tr:
+            out[orig] = tr
+            _cache_set(_hash_payload(orig, prefix=f"txt:{kind}"), norm, kind, tr)
+    return out
 
 
 def _format_vtt_ts(seconds: float) -> str:
@@ -841,7 +1246,11 @@ def translate_assessment_questions_cached(questions: List[Dict[str, Any]], targe
     return translated_qs
 
 
-def translate_flashcards_cached(cards: List[Dict[str, Any]], target_lang: str) -> List[Dict[str, Any]]:
+def translate_flashcards_cached(
+    cards: List[Dict[str, Any]],
+    target_lang: str,
+    cache_only: bool = False,
+) -> List[Dict[str, Any]]:
     if not cards:
         return []
     norm = normalize_language_code(target_lang)
@@ -856,13 +1265,13 @@ def translate_flashcards_cached(cards: List[Dict[str, Any]], target_lang: str) -
         except Exception:
             pass
 
-    if _should_skip_english_api_call(serialized, norm) or not _has_gemini_key():
+    if cache_only or _should_skip_english_api_call(serialized, norm) or not _has_gemini_key():
         return cards
 
     flat: List[str] = []
     for c in cards:
         flat.extend([str(c.get("topic") or ""), str(c.get("front") or ""), str(c.get("back") or ""), str(c.get("hint") or "")])
-    t_flat = _translate_string_batch(flat, norm, kind="flashcard_fields")
+    t_flat = _translate_string_batch(flat, norm, kind="flashcard_fields", cache_only=False)
     if len(t_flat) != len(flat):
         return cards
 
@@ -881,7 +1290,11 @@ def translate_flashcards_cached(cards: List[Dict[str, Any]], target_lang: str) -
     return out
 
 
-def translate_audio_overview_cached(audio_overview: Dict[str, Any], target_lang: str) -> Dict[str, Any]:
+def translate_audio_overview_cached(
+    audio_overview: Dict[str, Any],
+    target_lang: str,
+    cache_only: bool = False,
+) -> Dict[str, Any]:
     if not audio_overview:
         return {}
     norm = normalize_language_code(target_lang)
@@ -896,7 +1309,7 @@ def translate_audio_overview_cached(audio_overview: Dict[str, Any], target_lang:
         except Exception:
             pass
 
-    if _should_skip_english_api_call(serialized, norm) or not _has_gemini_key():
+    if cache_only or _should_skip_english_api_call(serialized, norm) or not _has_gemini_key():
         return audio_overview
 
     chapters = audio_overview.get("chapters") or []
@@ -904,7 +1317,7 @@ def translate_audio_overview_cached(audio_overview: Dict[str, Any], target_lang:
     for ch in chapters:
         flat.extend([str(ch.get("speaker") or ""), str(ch.get("heading") or ""), str(ch.get("text") or "")])
 
-    t_flat = _translate_string_batch(flat, norm, kind="audio_overview_fields")
+    t_flat = _translate_string_batch(flat, norm, kind="audio_overview_fields", cache_only=False)
     if len(t_flat) != len(flat):
         return audio_overview
 
@@ -931,9 +1344,195 @@ def translate_course_metadata_cached(
     description: str,
     domain: str,
     target_lang: str,
+    cache_only: bool = False,
 ) -> Dict[str, str]:
     norm = normalize_language_code(target_lang)
-    res = _translate_string_batch([title or "", description or "", domain or ""], norm, kind="course_meta")
+    res = _translate_string_batch(
+        [title or "", description or "", domain or ""],
+        norm,
+        kind="course_meta",
+        cache_only=cache_only,
+    )
     if len(res) == 3:
         return {"title": res[0], "description": res[1], "domain": res[2]}
     return {"title": title or "", "description": description or "", "domain": domain or ""}
+
+
+def batch_translate_course_cards(
+    courses: List[Any],
+    target_lang: str,
+    cache_only: bool = False,
+) -> Dict[int, Dict[str, str]]:
+    """Translate metadata for all catalog courses in one batch (or instant SQLite lookup)."""
+    norm = normalize_language_code(target_lang)
+    result: Dict[int, Dict[str, str]] = {}
+    if not courses:
+        return result
+
+    from core.models import TranslationCache
+
+    hash_map = {}
+    for c in courses:
+        serialized = json.dumps([c.title or "", c.description or "", c.domain or ""], ensure_ascii=False)
+        hash_map[_hash_payload(serialized, prefix="batch:course_meta")] = c
+
+    existing = TranslationCache.objects.filter(
+        content_hash__in=list(hash_map.keys()), target_language=norm
+    ).values_list("content_hash", "translated_text")
+
+    hit_cids = set()
+    for chash, t_json in existing:
+        c = hash_map.get(chash)
+        if not c:
+            continue
+        try:
+            vals = json.loads(t_json)
+            if isinstance(vals, list) and len(vals) == 3:
+                result[c.id] = {"title": vals[0], "description": vals[1], "domain": vals[2]}
+                hit_cids.add(c.id)
+        except Exception:
+            pass
+
+    missing = [c for c in courses if c.id not in hit_cids]
+    for c in missing:
+        result[c.id] = {
+            "title": c.title or "",
+            "description": c.description or "",
+            "domain": c.domain or "",
+        }
+
+    if cache_only or not missing or not _has_gemini_key():
+        return result
+
+    flat_missing: List[str] = []
+    need_tx = []
+    for c in missing:
+        sample = f"{c.title} {c.description} {c.domain}"
+        if not _should_skip_english_api_call(sample, norm):
+            need_tx.append(c)
+            flat_missing.extend([c.title or "", c.description or "", c.domain or ""])
+
+    if not need_tx:
+        return result
+
+    translated_flat = _translate_string_batch(flat_missing, norm, kind="catalog_batch", cache_only=False)
+    if len(translated_flat) == len(flat_missing):
+        for idx, c in enumerate(need_tx):
+            base = idx * 3
+            vals = [translated_flat[base], translated_flat[base + 1], translated_flat[base + 2]]
+            result[c.id] = {"title": vals[0], "description": vals[1], "domain": vals[2]}
+            per_hash = _hash_payload(
+                json.dumps([c.title or "", c.description or "", c.domain or ""], ensure_ascii=False),
+                prefix="batch:course_meta",
+            )
+            _cache_set(per_hash, norm, "course_meta", json.dumps(vals, ensure_ascii=False))
+    return result
+
+
+def prewarm_course_translations_async(course_id: int, target_lang: str, priority_step_key: str = "") -> None:
+    """Quietly pre-translate & cache all steps of a course using pure-HTTP threads + single-thread DB save."""
+    norm = normalize_language_code(target_lang)
+    if not _has_gemini_key() or _is_in_memory_db():
+        return
+
+    def _worker():
+        from django.db import close_old_connections
+        from core.models import Course, TranslationCache
+        from core.services.course_builder import hydrate_frozen_course_modules
+
+        try:
+            close_old_connections()
+            course = Course.objects.select_related("workspace").filter(id=course_id).first()
+            if not course:
+                return
+            modules, _ = hydrate_frozen_course_modules(course)
+            ordered_mods = list(modules)
+            if priority_step_key:
+                ordered_mods.sort(key=lambda m: 0 if m.get("step_key") == priority_step_key else 1)
+
+            # Collect missing markdowns cleanly on this thread before launching pure-HTTP pool
+            pending_mds = []
+            for m in ordered_mods:
+                for field, kind in (
+                    ("sop_content_snapshot", "sop"),
+                    ("transcript_content_snapshot", "transcript"),
+                    ("content_snapshot", "tud"),
+                ):
+                    txt = m.get(field)
+                    if txt and needs_translation_api(txt, norm, prefix=f"md:{kind}"):
+                        pending_mds.append((txt, kind, _hash_payload(txt, prefix=f"md:{kind}")))
+
+            meta_pair = ([course.title or "", course.description or "", course.domain or ""], "course_meta")
+            meta_hash = _hash_payload(json.dumps(meta_pair[0], ensure_ascii=False), prefix="batch:course_meta")
+            need_meta = _cache_get(meta_hash, norm) is None
+
+            if not pending_mds and not need_meta:
+                return
+
+            done_mds = []
+            done_meta = None
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                f_meta = pool.submit(translate_string_batch_network_only, meta_pair[0], norm) if need_meta else None
+                f_mds = [(h, k, pool.submit(translate_markdown_network_only, txt, norm)) for txt, k, h in pending_mds]
+                if f_meta:
+                    try:
+                        done_meta = f_meta.result(timeout=45)
+                    except Exception:
+                        pass
+                for h, k, fut in f_mds:
+                    try:
+                        res = fut.result(timeout=60)
+                        if res:
+                            done_mds.append((h, k, res))
+                    except Exception:
+                        pass
+
+            if done_meta and len(done_meta) == 3:
+                _cache_set(meta_hash, norm, "course_meta", json.dumps(done_meta, ensure_ascii=False))
+            for h, k, res in done_mds:
+                _cache_set(h, norm, k, res)
+        except Exception:
+            pass
+        finally:
+            try:
+                close_old_connections()
+            except Exception:
+                pass
+
+    threading.Thread(target=_worker, daemon=True).start()
+
+
+def prewarm_language_switch_async(user_id: Optional[int], target_lang: str) -> None:
+    """When a user picks a new language, quietly warm catalog & active course."""
+    norm = normalize_language_code(target_lang)
+    if not _has_gemini_key() or _is_in_memory_db():
+        return
+
+    def _worker():
+        from django.db import close_old_connections
+        from core.models import Course, CourseProgress
+
+        try:
+            close_old_connections()
+            published = list(Course.objects.filter(is_published=True).order_by("-updated_at")[:8])
+            if published:
+                batch_translate_course_cards(published, norm, cache_only=False)
+            if user_id:
+                recent_prog = (
+                    CourseProgress.objects.filter(user_id=user_id)
+                    .order_by("-updated_at")
+                    .first()
+                )
+                if recent_prog:
+                    prewarm_course_translations_async(
+                        recent_prog.course_id, norm, priority_step_key=recent_prog.current_step or ""
+                    )
+        except Exception:
+            pass
+        finally:
+            try:
+                close_old_connections()
+            except Exception:
+                pass
+
+    threading.Thread(target=_worker, daemon=True).start()

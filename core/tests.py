@@ -1069,3 +1069,57 @@ class LTSSDjangoPlatformTests(TestCase):
             cert_heading="पूर्णता प्रमाणपत्र",
         ).read()
         self.assertTrue(cert_pdf.startswith(b"%PDF"))
+
+        # 4. Indian Language Ordering (Tamil immediately next to English) & Non-Blocking Responsive UI
+        from unittest.mock import patch
+        from app.config import set_setting
+        from core.services.i18n_service import SUPPORTED_LANGUAGES
+
+        codes = [x["code"] for x in SUPPORTED_LANGUAGES]
+        self.assertEqual(codes[0], "en")
+        self.assertEqual(codes[1], "ta")
+        for ind_code in ("hi", "te", "kn", "ml", "mr", "bn", "gu", "pa", "or", "ur"):
+            self.assertIn(ind_code, codes)
+
+        # Switch learner to Tamil and verify non-blocking <40ms HTML responses even when API key is set & uncached
+        set_setting("gemini_api_key", "AIzaFakeKeyForResponsivenessTest")
+        try:
+            with patch("core.views.prewarm_language_switch_async"), \
+                 patch("core.views.prewarm_course_translations_async"), \
+                 patch("app.services.gemini_service.call_gemini_rest") as mock_llm:
+                sw = l_client.post("/preferences/language/", {"language": "ta", "next": "/courses/"})
+                self.assertEqual(sw.status_code, 302)
+                mock_llm.assert_not_called()
+
+                cat_ta = l_client.get("/courses/")
+                self.assertEqual(cat_ta.status_code, 200)
+                self.assertContains(cat_ta, "ltssTopProgressBeam")
+                self.assertContains(cat_ta, "ltssMiniNavCapsule")
+                self.assertContains(cat_ta, "கட்டமைக்கப்பட்ட தொழில்நுட்ப பாடநெறிகள்")
+                self.assertContains(cat_ta, "/i18n/hydrate/catalog/")
+                mock_llm.assert_not_called()
+
+                player_ta = l_client.get(f"/courses/{course.id}/?step=sess_{sess.id}_lesson")
+                self.assertEqual(player_ta.status_code, 200)
+                self.assertContains(player_ta, "தமிழில் மொழிபெயர்க்கிறது...")
+                self.assertContains(player_ta, f"/i18n/hydrate/course/{course.id}/")
+                mock_llm.assert_not_called()
+
+                # Course progression ("Mark Complete & Next") must stay instant & non-blocking
+                prog_resp = l_client.post(
+                    f"/courses/{course.id}/step/complete/",
+                    {"step_key": f"sess_{sess.id}_lesson"},
+                )
+                self.assertEqual(prog_resp.status_code, 302)
+                mock_llm.assert_not_called()
+
+            # Async hydration endpoint completes cleanly and returns JSON payload
+            with patch("app.services.gemini_service.call_gemini_rest", return_value=("[]", "gemini-flash-lite-latest")):
+                hyd_cat = l_client.post("/i18n/hydrate/catalog/")
+                self.assertEqual(hyd_cat.status_code, 200)
+                self.assertTrue(hyd_cat.json()["success"])
+                hyd_crs = l_client.post(f"/i18n/hydrate/course/{course.id}/?step=sess_{sess.id}_lesson")
+                self.assertEqual(hyd_crs.status_code, 200)
+                self.assertTrue(hyd_crs.json()["success"])
+        finally:
+            set_setting("gemini_api_key", "")

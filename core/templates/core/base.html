@@ -29,6 +29,11 @@
   {% block extra_head %}{% endblock %}
 </head>
 <body>
+  <div id="ltssTopProgressBeam" aria-hidden="true"></div>
+  <div id="ltssMiniNavCapsule" role="status" aria-live="polite">
+    <span class="ltss-mini-orb" aria-hidden="true"></span>
+    <span id="ltssMiniNavText">Loading...</span>
+  </div>
   <nav class="glass-nav navbar navbar-expand-md py-2">
     <div class="ltss-shell d-flex flex-wrap align-items-center justify-content-between gap-2">
       <div class="d-flex align-items-center gap-2">
@@ -53,9 +58,9 @@
           <input type="hidden" name="next" value="{{ request.get_full_path }}">
           <div class="input-group input-group-sm glass-pill px-2 py-0.5 d-inline-flex align-items-center gap-1">
             <i data-lucide="globe" style="width: 13px; height: 13px; color: var(--accent);"></i>
-            <select name="language" aria-label="Language" onchange="this.form.submit()"
+            <select name="language" aria-label="Language" onchange="window.ltssSwitchLanguage(this)"
                     class="form-select form-select-sm border-0 bg-transparent p-0 pe-3 fw-semibold"
-                    style="font-size: 0.75rem; color: var(--text-primary); box-shadow: none; width: auto; max-width: 125px; cursor: pointer;">
+                    style="font-size: 0.75rem; color: var(--text-primary); box-shadow: none; width: auto; max-width: 135px; cursor: pointer;">
               {% for lang in supported_languages %}
               <option value="{{ lang.code }}" {% if lang.code == active_lang %}selected{% endif %} style="color: #0f172a; background: #ffffff;">
                 {{ lang.native_name }} ({{ lang.code }})
@@ -710,6 +715,7 @@
       };
 
       document.addEventListener('submit', (evt) => {
+        if (evt.defaultPrevented) return;
         const form = evt.target;
         if (!(form instanceof HTMLFormElement)) return;
         const title = form.getAttribute('data-ltss-title');
@@ -853,6 +859,100 @@
         }
       });
     };
+
+    // Tactile Minimal Navigation Beam + Dynamic Capsule (Zero-Flicker on Fast Clicks)
+    (function() {
+      const beam = document.getElementById('ltssTopProgressBeam');
+      const capsule = document.getElementById('ltssMiniNavCapsule');
+      const capText = document.getElementById('ltssMiniNavText');
+      let capTimer = null;
+
+      window.ltssStartNavLoader = function(label, immediateCapsule) {
+        if (beam) {
+          beam.classList.remove('is-finishing');
+          beam.classList.add('is-active');
+        }
+        if (capText && label) capText.textContent = label;
+        clearTimeout(capTimer);
+        if (capsule) {
+          if (immediateCapsule) {
+            capsule.classList.add('is-visible');
+          } else {
+            capTimer = setTimeout(() => capsule.classList.add('is-visible'), 135);
+          }
+        }
+      };
+
+      window.ltssStopNavLoader = function() {
+        clearTimeout(capTimer);
+        if (beam) {
+          beam.classList.remove('is-active');
+          beam.classList.add('is-finishing');
+          setTimeout(() => beam.classList.remove('is-finishing'), 260);
+        }
+        if (capsule) capsule.classList.remove('is-visible');
+      };
+
+      window.ltssSwitchLanguage = function(selectEl) {
+        if (!selectEl || !selectEl.form) return;
+        const opt = selectEl.options[selectEl.selectedIndex];
+        const label = opt ? opt.text.trim() : 'Language';
+        window.ltssStartNavLoader(`Switching to ${label}...`, true);
+        selectEl.form.submit();
+      };
+
+      // Instant subtle feedback when clicking standard navigation links (Course modules, Courses, Preferences, Back)
+      document.addEventListener('click', (evt) => {
+        const a = evt.target.closest('a[href]');
+        if (!a) return;
+        if (evt.metaKey || evt.ctrlKey || evt.shiftKey || evt.altKey) return;
+        const href = a.getAttribute('href') || '';
+        if (!href || href.startsWith('#') || href.startsWith('javascript:') || a.hasAttribute('download') || a.target === '_blank' || a.hasAttribute('data-bs-toggle')) {
+          return;
+        }
+        if (href.includes('/export/')) return;
+        window.ltssStartNavLoader('Opening...', false);
+      });
+
+      window.getLtssCsrf = function() {
+        const m = document.cookie.match(/csrftoken=([^;]+)/);
+        if (m) return decodeURIComponent(m[1]);
+        const inp = document.querySelector('input[name="csrfmiddlewaretoken"]');
+        return inp ? inp.value : '';
+      };
+
+      // Fast forms without full HUD (e.g., Mark Complete & Next, Search, Preferences save)
+      document.addEventListener('submit', (evt) => {
+        if (evt.defaultPrevented) return;
+        const form = evt.target;
+        if (!(form instanceof HTMLFormElement)) return;
+        if (form.hasAttribute('data-ltss-title') || form.hasAttribute('data-no-loader')) return;
+        if (form.dataset.ltssQuickSubmitting === '1') {
+          evt.preventDefault();
+          return;
+        }
+        form.dataset.ltssQuickSubmitting = '1';
+        const btn = form.querySelector('button[type="submit"], button:not([type])');
+        if (btn && !btn.dataset.ltssKeepText) {
+          btn.dataset.ltssOrig = btn.innerHTML;
+          btn.disabled = true;
+          btn.innerHTML = '<span class="ltss-mini-orb me-1.5" style="width:13px;height:13px;"></span><span>Updating...</span>';
+        }
+        window.ltssStartNavLoader('Updating...', false);
+      });
+
+      window.addEventListener('pageshow', () => {
+        window.ltssStopNavLoader();
+        document.querySelectorAll('form[data-ltss-quick-submitting="1"]').forEach(f => {
+          delete f.dataset.ltssQuickSubmitting;
+          const b = f.querySelector('button[disabled]');
+          if (b && b.dataset.ltssOrig) {
+            b.disabled = false;
+            b.innerHTML = b.dataset.ltssOrig;
+          }
+        });
+      });
+    })();
   </script>
   {% block extra_scripts %}{% endblock %}
 </body>

@@ -171,6 +171,12 @@
           <div class="d-flex align-items-center gap-2">
             <span class="fw-bold">Master Transcript</span>
             <span class="badge glass-pill px-2 py-1" style="color: var(--accent);">v{{ transcript_doc.version }}</span>
+            {% if needs_live_hydration %}
+            <span class="ltss-hydrate-pill sessionHydratePill">
+              <span class="ltss-mini-orb" style="width: 11px; height: 11px;" aria-hidden="true"></span>
+              <span>{{ ui.translating_live }}</span>
+            </span>
+            {% endif %}
           </div>
           <div class="d-flex flex-wrap gap-2">
             {% if perms.can_process_ai %}
@@ -669,6 +675,31 @@
         'sessionVideoDubBtn',
         'sessionVideoLiveCaption'
       );
+    }
+  });
+  {% endif %}
+  {% if needs_live_hydration %}
+  document.addEventListener('DOMContentLoaded', async () => {
+    try {
+      const resp = await fetch('/i18n/hydrate/session/{{ session.id }}/', {
+        method: 'POST',
+        headers: { 'X-CSRFToken': window.getLtssCsrf ? window.getLtssCsrf() : '' },
+        credentials: 'same-origin'
+      });
+      const data = await resp.json();
+      if (data && data.success) {
+        if (data.transcript_markdown) {
+          const el = document.getElementById('transcriptRaw');
+          if (el) el.value = data.transcript_markdown;
+        }
+        if (data.sop_markdown) {
+          const el = document.getElementById('sopRaw');
+          if (el) el.value = data.sop_markdown;
+        }
+        if (typeof renderSessionDocs === 'function') renderSessionDocs();
+      }
+    } catch (e) {} finally {
+      document.querySelectorAll('.sessionHydratePill').forEach(p => p.remove());
     }
   });
   {% endif %}

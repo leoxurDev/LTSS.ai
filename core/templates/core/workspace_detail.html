@@ -1013,5 +1013,26 @@
       state.copilotBusy = false;
     }
   }
+
+  {% if needs_live_hydration and tud_doc %}
+  document.addEventListener('DOMContentLoaded', async () => {
+    try {
+      const resp = await fetch('/i18n/hydrate/workspace/{{ workspace.id }}/', {
+        method: 'POST',
+        headers: { 'X-CSRFToken': window.getLtssCsrf ? window.getLtssCsrf() : '' },
+        credentials: 'same-origin'
+      });
+      const data = await resp.json();
+      if (data && data.success && data.tud_markdown) {
+        const hiddenEl = document.getElementById('tudRawMarkdown');
+        const canvas = document.getElementById('tudRenderedCanvas');
+        if (hiddenEl) hiddenEl.value = data.tud_markdown;
+        if (canvas && window.renderMarkdownAndMermaid) {
+          await window.renderMarkdownAndMermaid(data.tud_markdown, canvas);
+        }
+      }
+    } catch (e) {}
+  });
+  {% endif %}
 </script>
 {% endblock %}

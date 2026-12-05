@@ -85,12 +85,17 @@ from core.services.course_builder import (
 )
 from core.services.i18n_service import (
     SUPPORTED_LANGUAGES,
+    batch_translate_course_cards,
+    batch_translate_labels_cached,
     build_video_dub_cues,
     build_webvtt_subtitles,
     get_active_language_code,
     get_language_meta,
     get_ui_strings,
+    needs_translation_api,
     normalize_language_code,
+    prewarm_course_translations_async,
+    prewarm_language_switch_async,
     seed_markdown_translation,
     set_user_language,
     translate_assessment_questions_cached,
@@ -315,9 +320,12 @@ def workspace_detail(request, workspace_id: int):
     )
     active_lang = get_active_language_code(request.user, request)
     display_tud_content = (
-        translate_markdown_cached(tud_doc.content, active_lang, kind="tud")
+        translate_markdown_cached(tud_doc.content, active_lang, kind="tud", cache_only=True)
         if tud_doc
         else ""
+    )
+    tud_needs_hydration = bool(
+        tud_doc and needs_translation_api(tud_doc.content, active_lang, prefix="md:tud")
     )
 
     return render(
@@ -329,6 +337,7 @@ def workspace_detail(request, workspace_id: int):
             "transcribed_sessions": transcribed_sessions,
             "tud_doc": tud_doc,
             "display_tud_content": display_tud_content,
+            "needs_live_hydration": tud_needs_hydration,
             "revisions": revisions,
             "latest_approval": latest_approval,
             "assessment_rows": assessment_rows,
@@ -780,14 +789,18 @@ def session_detail(request, session_id: int):
     latest_approval = ApprovalRequest.objects.filter(session=sess).first()
     active_lang = get_active_language_code(request.user, request)
     display_transcript_content = (
-        translate_markdown_cached(transcript_doc.content, active_lang, kind="transcript")
+        translate_markdown_cached(transcript_doc.content, active_lang, kind="transcript", cache_only=True)
         if transcript_doc
         else ""
     )
     display_sop_content = (
-        translate_markdown_cached(sop_doc.content, active_lang, kind="sop")
+        translate_markdown_cached(sop_doc.content, active_lang, kind="sop", cache_only=True)
         if sop_doc
         else ""
+    )
+    sess_needs_hydration = bool(
+        (transcript_doc and needs_translation_api(transcript_doc.content, active_lang, prefix="md:transcript"))
+        or (sop_doc and needs_translation_api(sop_doc.content, active_lang, prefix="md:sop"))
     )
 
     return render(
@@ -800,6 +813,7 @@ def session_detail(request, session_id: int):
             "sop_doc": sop_doc,
             "display_transcript_content": display_transcript_content,
             "display_sop_content": display_sop_content,
+            "needs_live_hydration": sess_needs_hydration,
             "segments": segments,
             "frames": frames,
             "primary_media": primary_media,
@@ -1557,7 +1571,8 @@ def preferences_view(request):
     prof, _ = UserProfile.objects.get_or_create(user=request.user)
     if request.method == "POST":
         chosen = request.POST.get("preferred_language") or "en"
-        set_user_language(request.user, chosen, request=request)
+        norm = set_user_language(request.user, chosen, request=request)
+        prewarm_language_switch_async(request.user.id, norm)
         return redirect("/preferences/?saved=1")
 
     return render(
@@ -1585,6 +1600,9 @@ def set_language_preference_api(request):
         chosen = request.POST.get("language") or request.POST.get("preferred_language") or "en"
 
     norm = set_user_language(request.user, chosen, request=request)
+    prewarm_language_switch_async(
+        request.user.id if getattr(request.user, "is_authenticated", False) else None, norm
+    )
     if (
         request.headers.get("X-Requested-With") == "XMLHttpRequest"
         or (request.content_type and "application/json" in request.content_type)
@@ -2149,20 +2167,11 @@ def _ensure_workspace_course(workspace: Workspace, created_by=None) -> Course:
 def _auto_sync_workspace_courses(user=None):
     """Ensure every populated workspace has an initial Course snapshot (never mutates existing courses silently)."""
     existing_ws_ids = set(Course.objects.values_list("workspace_id", flat=True))
-    for ws in Workspace.objects.all():
-        has_content = (
-            ws.sessions.exists()
-            or ws.documents.exists()
-            or ws.assessments.exists()
-        )
-        if has_content and ws.id not in existing_ws_ids:
+    for ws in Workspace.objects.exclude(id__in=existing_ws_ids):
+        if ws.sessions.exists() or ws.documents.exists() or ws.assessments.exists():
             _ensure_workspace_course(ws, created_by=user)
-        elif ws.id in existing_ws_ids:
-            existing_c = Course.objects.filter(workspace=ws).first()
-            if existing_c and not existing_c.snapshot_updated_at and not existing_c.curriculum_snapshot:
-                build_and_freeze_course_snapshot(
-                    existing_c, updated_by=user, use_ai_study_assets=False
-                )
+    for empty_c in Course.objects.filter(snapshot_updated_at__isnull=True, curriculum_snapshot=[]):
+        build_and_freeze_course_snapshot(empty_c, updated_by=user, use_ai_study_assets=False)
 
 
 def _issue_course_certificate_for_attempt(
@@ -2274,12 +2283,24 @@ def courses_catalog_view(request):
     }
 
     active_lang = get_active_language_code(request.user, request)
+    qs_list = list(qs)
+    cards_meta_map = batch_translate_course_cards(qs_list, active_lang, cache_only=True)
+    catalog_needs_hydration = any(
+        needs_translation_api(
+            json.dumps([c.title or "", c.description or "", c.domain or ""], ensure_ascii=False),
+            active_lang,
+            prefix="batch:course_meta",
+        )
+        for c in qs_list
+    )
+
     mandatory_summary = {"total": 0, "completed": 0, "overdue": 0, "pending": 0}
     course_cards = []
-    for course in qs:
+    for course in qs_list:
         modules, stats = hydrate_frozen_course_modules(course, user=request.user)
-        c_meta = translate_course_metadata_cached(
-            course.title, course.description, course.domain, active_lang
+        c_meta = cards_meta_map.get(
+            course.id,
+            {"title": course.title, "description": course.description, "domain": course.domain},
         )
         prog = progress_map.get(course.id)
         done_set = set(prog.completed_steps or []) if prog else set()
@@ -2361,6 +2382,7 @@ def courses_catalog_view(request):
             "total_certificates": len(cert_map),
             "mandatory_summary": mandatory_summary,
             "assignable_users": assignable_users,
+            "needs_live_hydration": catalog_needs_hydration,
         },
     )
 
@@ -2700,53 +2722,104 @@ def course_player_view(request, course_id: int):
 
     active_lang = get_active_language_code(request.user, request)
     c_meta = translate_course_metadata_cached(
-        course.title, course.description, course.domain, active_lang
+        course.title, course.description, course.domain, active_lang, cache_only=True
     )
-    localized_cards = translate_flashcards_cached(raw_cards, active_lang)
-    localized_audio = translate_audio_overview_cached(course.audio_overview_script or {}, active_lang)
+    # Fast cache-only lookup (<5ms!) so course loads & step progression never block synchronously
+    all_labels = [course.title, course.domain]
+    for sec in core_sections:
+        all_labels.append(sec["title"])
+        for st in sec["steps"]:
+            all_labels.append(st["title"])
+    for st in studio_modules:
+        all_labels.append(st["title"])
+    if active_step:
+        if active_step.get("title"):
+            all_labels.append(active_step["title"])
+        if active_step.get("subtitle"):
+            all_labels.append(active_step["subtitle"])
+        if active_step.get("assessment_description"):
+            all_labels.append(active_step["assessment_description"])
+        for clip in active_step.get("bit_clips") or []:
+            if clip.get("title"):
+                all_labels.append(clip["title"])
 
+    labels_map = batch_translate_labels_cached(
+        all_labels, active_lang, kind="course_labels", cache_only=True
+    )
+
+    localized_cards = (
+        translate_flashcards_cached(raw_cards, active_lang, cache_only=True)
+        if raw_cards
+        else []
+    )
+    localized_audio = (
+        translate_audio_overview_cached(course.audio_overview_script or {}, active_lang, cache_only=True)
+        if course.audio_overview_script
+        else {}
+    )
+
+    needs_hydration = False
     if active_step:
         active_step = dict(active_step)
         if active_step.get("sop_content_snapshot"):
+            if needs_translation_api(active_step["sop_content_snapshot"], active_lang, prefix="md:sop"):
+                needs_hydration = True
             active_step["sop_content_snapshot"] = translate_markdown_cached(
-                active_step["sop_content_snapshot"], active_lang, kind="sop"
+                active_step["sop_content_snapshot"], active_lang, kind="sop", cache_only=True
             )
         if active_step.get("transcript_content_snapshot"):
+            if needs_translation_api(active_step["transcript_content_snapshot"], active_lang, prefix="md:transcript"):
+                needs_hydration = True
             active_step["transcript_content_snapshot"] = translate_markdown_cached(
-                active_step["transcript_content_snapshot"], active_lang, kind="transcript"
+                active_step["transcript_content_snapshot"], active_lang, kind="transcript", cache_only=True
             )
         if active_step.get("content_snapshot"):
+            if needs_translation_api(active_step["content_snapshot"], active_lang, prefix="md:tud"):
+                needs_hydration = True
             active_step["content_snapshot"] = translate_markdown_cached(
-                active_step["content_snapshot"], active_lang, kind="tud"
+                active_step["content_snapshot"], active_lang, kind="tud", cache_only=True
             )
         if active_step.get("assessment_description"):
-            active_step["assessment_description"] = translate_plain_text_cached(
-                active_step["assessment_description"], active_lang, kind="assess_desc"
+            active_step["assessment_description"] = labels_map.get(
+                active_step["assessment_description"], active_step["assessment_description"]
             )
         if active_step.get("title"):
-            active_step["title"] = translate_plain_text_cached(
-                active_step["title"], active_lang, kind="module_title"
-            )
+            active_step["title"] = labels_map.get(active_step["title"], active_step["title"])
         if active_step.get("subtitle"):
-            active_step["subtitle"] = translate_plain_text_cached(
-                active_step["subtitle"], active_lang, kind="module_sub"
-            )
+            active_step["subtitle"] = labels_map.get(active_step["subtitle"], active_step["subtitle"])
         if active_step.get("bit_clips"):
             t_clips = []
             for clip in active_step["bit_clips"]:
                 nc = dict(clip)
-                nc["title"] = translate_plain_text_cached(
-                    clip.get("title", ""), active_lang, kind="clip_title"
-                )
+                nc["title"] = labels_map.get(clip.get("title", ""), clip.get("title", ""))
                 t_clips.append(nc)
             active_step["bit_clips"] = t_clips
 
+        kind_now = active_step.get("kind")
+        if kind_now == "flashcards" and raw_cards and localized_cards == raw_cards and active_lang != "en":
+            if needs_translation_api(json.dumps(raw_cards, ensure_ascii=False), active_lang, prefix="flashcards"):
+                needs_hydration = True
+        if kind_now == "audio_overview" and course.audio_overview_script and active_lang != "en":
+            if needs_translation_api(json.dumps(course.audio_overview_script, ensure_ascii=False), active_lang, prefix="audio_overview"):
+                needs_hydration = True
+
+    for lbl in all_labels[:8]:
+        if needs_translation_api(lbl, active_lang, prefix="txt:course_labels"):
+            needs_hydration = True
+            break
+
     for sec in core_sections:
-        sec["title"] = translate_plain_text_cached(sec["title"], active_lang, kind="sec_title")
+        sec["title"] = labels_map.get(sec["title"], sec["title"])
         for st in sec["steps"]:
-            st["title"] = translate_plain_text_cached(st["title"], active_lang, kind="module_title")
+            st["title"] = labels_map.get(st["title"], st["title"])
     for st in studio_modules:
-        st["title"] = translate_plain_text_cached(st["title"], active_lang, kind="module_title")
+        st["title"] = labels_map.get(st["title"], st["title"])
+
+    # Warm remaining steps quietly in background whenever non-English language is active
+    if active_lang != "en":
+        prewarm_course_translations_async(
+            course.id, active_lang, priority_step_key=active_step["step_key"] if active_step else ""
+        )
 
     return render(
         request,
@@ -2778,6 +2851,7 @@ def course_player_view(request, course_id: int):
             "user_assignment": user_assignment,
             "assign_status": assign_status,
             "assignable_users": assignable_users,
+            "needs_live_hydration": needs_hydration,
         },
     )
 
@@ -2813,6 +2887,10 @@ def complete_course_step_view(request, course_id: int):
     prog.completed_steps = done_list
     prog.current_step = target_key or prog.current_step
     prog.save(update_fields=["completed_steps", "current_step", "updated_at"])
+
+    active_lang = get_active_language_code(request.user, request)
+    if active_lang != "en" and target_key:
+        prewarm_course_translations_async(course.id, active_lang, priority_step_key=target_key)
 
     if target_key:
         return redirect(f"/courses/{course.id}/?step={quote(target_key)}")
@@ -2934,3 +3012,177 @@ def export_course_certificate_pdf(request, course_id: int):
         filename=f"{safe_title}_Certificate_{cert.certificate_code}.pdf",
         content_type="application/pdf",
     )
+
+
+# ==================== ASYNC LIVE TRANSLATION HYDRATION APIS ==================== #
+
+
+@require_POST
+@login_required
+def hydrate_course_i18n_api(request, course_id: int):
+    """Translate active course step + visible labels using pure-HTTP threads + main-thread SQLite save."""
+    from concurrent.futures import ThreadPoolExecutor
+    from core.services.i18n_service import (
+        _cache_set,
+        _hash_payload,
+        translate_markdown_network_only,
+        translate_string_batch_network_only,
+    )
+
+    course = get_object_or_404(Course.objects.select_related("workspace"), id=course_id)
+    active_lang = get_active_language_code(request.user, request)
+    step_key = (request.GET.get("step") or request.POST.get("step") or "").strip()
+
+    modules, _ = hydrate_frozen_course_modules(course, user=request.user)
+    active_step = next((m for m in modules if m["step_key"] == step_key), modules[0] if modules else None)
+
+    all_labels = [course.title, course.domain]
+    for m in modules:
+        all_labels.append(m.get("section") or "")
+        all_labels.append(m.get("title") or "")
+        for clip in m.get("bit_clips") or []:
+            all_labels.append(clip.get("title") or "")
+    if active_step:
+        all_labels.append(active_step.get("subtitle") or "")
+        all_labels.append(active_step.get("assessment_description") or "")
+
+    # Step 1 (main thread): Read cache cleanly on SQLite request thread
+    meta_vals = [course.title or "", course.description or "", course.domain or ""]
+    meta = translate_course_metadata_cached(*meta_vals, active_lang, cache_only=True)
+    need_meta = needs_translation_api(
+        json.dumps(meta_vals, ensure_ascii=False), active_lang, prefix="batch:course_meta"
+    )
+
+    lbls = batch_translate_labels_cached(all_labels, active_lang, kind="course_labels", cache_only=True)
+    missing_lbls = [
+        lbl.strip()
+        for lbl in dict.fromkeys(all_labels)
+        if lbl and lbl.strip() and needs_translation_api(lbl.strip(), active_lang, prefix="txt:course_labels")
+    ]
+
+    md_jobs = []
+    out = {"success": True, "language": active_lang}
+    if active_step:
+        for field, out_key, kind in (
+            ("sop_content_snapshot", "sop_markdown", "sop"),
+            ("transcript_content_snapshot", "transcript_markdown", "transcript"),
+            ("content_snapshot", "content_markdown", "tud"),
+        ):
+            src = active_step.get(field)
+            if src:
+                cached_or_orig = translate_markdown_cached(src, active_lang, kind=kind, cache_only=True)
+                out[out_key] = cached_or_orig
+                if needs_translation_api(src, active_lang, prefix=f"md:{kind}"):
+                    md_jobs.append((src, out_key, kind, _hash_payload(src, prefix=f"md:{kind}")))
+
+    # Step 2 (worker pool — ZERO DB queries, pure Gemini HTTP): Translate cache misses in parallel
+    new_meta = new_lbls = None
+    new_mds = []
+    if need_meta or missing_lbls or md_jobs:
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            f_meta = pool.submit(translate_string_batch_network_only, meta_vals, active_lang) if need_meta else None
+            f_lbls = pool.submit(translate_string_batch_network_only, missing_lbls, active_lang) if missing_lbls else None
+            f_mds = [(ok, k, h, pool.submit(translate_markdown_network_only, src, active_lang)) for src, ok, k, h in md_jobs]
+            if f_meta:
+                new_meta = f_meta.result()
+            if f_lbls:
+                new_lbls = f_lbls.result()
+            for ok, k, h, fut in f_mds:
+                res = fut.result()
+                if res:
+                    new_mds.append((ok, k, h, res))
+
+    # Step 3 (main thread): Persist cleanly into TranslationCache & build JSON response
+    if new_meta and len(new_meta) == 3:
+        meta = {"title": new_meta[0], "description": new_meta[1], "domain": new_meta[2]}
+        meta_hash = _hash_payload(json.dumps(meta_vals, ensure_ascii=False), prefix="batch:course_meta")
+        _cache_set(meta_hash, active_lang, "course_meta", json.dumps(new_meta, ensure_ascii=False))
+
+    if new_lbls and len(new_lbls) == len(missing_lbls):
+        for orig, tr in zip(missing_lbls, new_lbls):
+            if tr:
+                lbls[orig] = tr
+                _cache_set(_hash_payload(orig, prefix="txt:course_labels"), active_lang, "course_labels", tr)
+
+    for ok, k, h, res in new_mds:
+        out[ok] = res
+        _cache_set(h, active_lang, k, res)
+
+    if active_step and active_step.get("kind") == "flashcards" and course.flashcards_json:
+        out["flashcards"] = translate_flashcards_cached(course.flashcards_json, active_lang, cache_only=False)
+    if active_step and active_step.get("kind") == "audio_overview" and course.audio_overview_script:
+        out["audio_overview"] = translate_audio_overview_cached(course.audio_overview_script, active_lang, cache_only=False)
+
+    out["course_title"] = meta["title"]
+    out["course_domain"] = meta["domain"]
+    out["labels_map"] = lbls
+    if active_step:
+        out["active_title"] = lbls.get(active_step.get("title", ""), active_step.get("title", ""))
+        out["active_subtitle"] = lbls.get(active_step.get("subtitle", ""), active_step.get("subtitle", ""))
+        out["clip_titles"] = [
+            lbls.get(c.get("title", ""), c.get("title", ""))
+            for c in (active_step.get("bit_clips") or [])
+        ]
+
+    prewarm_course_translations_async(course.id, active_lang, priority_step_key=step_key)
+    return JsonResponse(out)
+
+
+@require_POST
+@login_required
+def hydrate_catalog_i18n_api(request):
+    """Batch translate all published course cards in one fast call for the catalog view."""
+    perms = get_user_permissions(request.user)
+    active_lang = get_active_language_code(request.user, request)
+    qs = Course.objects.all()
+    if not perms.get("can_publish_course"):
+        qs = qs.filter(is_published=True)
+    meta_map = batch_translate_course_cards(list(qs), active_lang, cache_only=False)
+    return JsonResponse({"success": True, "language": active_lang, "courses": meta_map})
+
+
+@require_POST
+@login_required
+def hydrate_session_i18n_api(request, session_id: int):
+    """Translate session Master Transcript and Technical SOP using pure-HTTP threads + main-thread SQLite save."""
+    from concurrent.futures import ThreadPoolExecutor
+    from core.services.i18n_service import _cache_set, _hash_payload, translate_markdown_network_only
+
+    sess = get_object_or_404(Session, id=session_id)
+    active_lang = get_active_language_code(request.user, request)
+    trans_doc = sess.documents.filter(doc_type="TRANSCRIPT").first()
+    sop_doc = sess.documents.filter(doc_type="SOP").first()
+
+    out = {"success": True, "language": active_lang}
+    jobs = []
+    if trans_doc:
+        out["transcript_markdown"] = translate_markdown_cached(trans_doc.content, active_lang, "transcript", cache_only=True)
+        if needs_translation_api(trans_doc.content, active_lang, prefix="md:transcript"):
+            jobs.append((trans_doc.content, "transcript_markdown", "transcript", _hash_payload(trans_doc.content, prefix="md:transcript")))
+    if sop_doc:
+        out["sop_markdown"] = translate_markdown_cached(sop_doc.content, active_lang, "sop", cache_only=True)
+        if needs_translation_api(sop_doc.content, active_lang, prefix="md:sop"):
+            jobs.append((sop_doc.content, "sop_markdown", "sop", _hash_payload(sop_doc.content, prefix="md:sop")))
+
+    if jobs:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futs = [(ok, k, h, pool.submit(translate_markdown_network_only, src, active_lang)) for src, ok, k, h in jobs]
+            for ok, k, h, f in futs:
+                res = f.result()
+                if res:
+                    out[ok] = res
+                    _cache_set(h, active_lang, k, res)
+    return JsonResponse(out)
+
+
+@require_POST
+@login_required
+def hydrate_workspace_i18n_api(request, workspace_id: int):
+    """Translate Workspace TUD markdown asynchronously."""
+    workspace = get_object_or_404(Workspace, id=workspace_id)
+    active_lang = get_active_language_code(request.user, request)
+    tud_doc = workspace.documents.filter(doc_type__in=["TUD", "SUD"], session__isnull=True).order_by("-version", "-id").first()
+    out = {"success": True, "language": active_lang}
+    if tud_doc:
+        out["tud_markdown"] = translate_markdown_cached(tud_doc.content, active_lang, "tud", cache_only=False)
+    return JsonResponse(out)

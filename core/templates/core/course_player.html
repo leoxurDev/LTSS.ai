@@ -82,7 +82,7 @@
           <a href="/courses/" class="badge glass-pill text-decoration-none px-2 py-1" style="font-size: 0.72rem;">
             &larr; {{ ui.nav_courses }}
           </a>
-          <span class="badge glass-pill px-2.5 py-1" style="color: var(--accent); font-size: 0.72rem;">{{ display_course_domain }}</span>
+          <span id="coursePlayerDomain" class="badge glass-pill px-2.5 py-1" style="color: var(--accent); font-size: 0.72rem;">{{ display_course_domain }}</span>
           <span class="badge glass-pill px-2 py-1 text-muted-adaptive" style="font-size: 0.72rem;">~{{ course.estimated_minutes }} min</span>
           {% if user_assignment and user_assignment.is_mandatory %}
           <span class="badge {{ assign_status.badge_class }} px-2.5 py-1" style="font-size: 0.72rem;">
@@ -90,7 +90,7 @@
           </span>
           {% endif %}
         </div>
-        <h1 class="fw-bold mb-0" style="font-size: clamp(1.2rem, 1.8vw, 1.55rem); letter-spacing: -0.02em;">{{ display_course_title }}</h1>
+        <h1 id="coursePlayerTitle" class="fw-bold mb-0" style="font-size: clamp(1.2rem, 1.8vw, 1.55rem); letter-spacing: -0.02em;">{{ display_course_title }}</h1>
       </div>
 
       <div class="d-flex flex-wrap align-items-center gap-2 w-100 w-xl-auto justify-content-xl-end">
@@ -274,11 +274,17 @@
               {% if active_step.completed %}
               <span class="badge bg-success bg-opacity-75 text-white px-2 py-0.5" style="font-size: 0.68rem;">Completed</span>
               {% endif %}
+              {% if needs_live_hydration %}
+              <span id="courseHydrateBanner" class="ltss-hydrate-pill">
+                <span class="ltss-mini-orb" style="width: 12px; height: 12px;" aria-hidden="true"></span>
+                <span>{{ ui.translating_live }}</span>
+              </span>
+              {% endif %}
             </div>
-            <h2 class="fw-bold mb-0" style="font-size: clamp(1.1rem, 1.5vw, 1.4rem);">
+            <h2 id="activeStepTitle" class="fw-bold mb-0" style="font-size: clamp(1.1rem, 1.5vw, 1.4rem);">
               {{ active_step.title }}{% if active_step.kind == 'flashcards' %} ({{ flashcards|length }} Cards){% endif %}
             </h2>
-            <div class="small text-muted-adaptive mt-0.5">{{ active_step.subtitle }}</div>
+            <div id="activeStepSubtitle" class="small text-muted-adaptive mt-0.5">{{ active_step.subtitle }}</div>
           </div>
 
           {% if active_step.doc_id %}
@@ -455,7 +461,7 @@
                 </button>
                 <div>
                   <div class="small text-muted-adaptive fw-semibold">Executive Podcast Briefing</div>
-                  <div class="fw-bold" style="font-size: 1.08rem;">{{ audio_overview.title|default:course.title }}</div>
+                  <div class="fw-bold" style="font-size: 1.08rem;" x-text="audioTitle || '{{ audio_overview.title|default:display_course_title|escapejs }}'">{{ audio_overview.title|default:display_course_title }}</div>
                 </div>
               </div>
 
@@ -472,7 +478,7 @@
               </div>
             </div>
 
-            <p class="small text-secondary-adaptive mb-3">{{ audio_overview.summary }}</p>
+            <p class="small text-secondary-adaptive mb-3" x-text="audioSummary || '{{ audio_overview.summary|escapejs }}'">{{ audio_overview.summary }}</p>
 
             {% if active_step.audio_media_id %}
             <div class="mb-3">
@@ -481,20 +487,20 @@
             {% endif %}
 
             <div class="d-grid gap-2">
-              {% for ch in audio_overview.chapters %}
-              <div @click="playChapter({{ forloop.counter0 }})"
-                   class="p-3 rounded-3 cursor-pointer transition-all"
-                   :style="activeChapter === {{ forloop.counter0 }} ? 'border: 1px solid var(--accent); background: var(--accent-soft);' : 'border: 1px solid rgba(148,163,184,0.16); background: var(--glass-bg-elevated);'">
-                <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-1">
-                  <div class="d-flex align-items-center gap-2">
-                    <span class="badge glass-pill px-2 py-0.5 font-monospace" style="font-size: 0.7rem;">{{ ch.timestamp }}</span>
-                    <span class="fw-bold small">{{ ch.heading }}</span>
+              <template x-for="(ch, ci) in chaptersList" :key="ci">
+                <div @click="playChapter(ci)"
+                     class="p-3 rounded-3 cursor-pointer transition-all"
+                     :style="activeChapter === ci ? 'border: 1px solid var(--accent); background: var(--accent-soft);' : 'border: 1px solid rgba(148,163,184,0.16); background: var(--glass-bg-elevated);'">
+                  <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-1">
+                    <div class="d-flex align-items-center gap-2">
+                      <span class="badge glass-pill px-2 py-0.5 font-monospace" style="font-size: 0.7rem;" x-text="ch.timestamp"></span>
+                      <span class="fw-bold small" x-text="ch.heading"></span>
+                    </div>
+                    <span class="badge glass-pill px-2 py-0.5" style="font-size: 0.68rem; color: var(--accent);" x-text="ch.speaker"></span>
                   </div>
-                  <span class="badge glass-pill px-2 py-0.5" style="font-size: 0.68rem; color: var(--accent);">{{ ch.speaker }}</span>
+                  <p class="small text-secondary-adaptive mb-0" x-text="ch.text"></p>
                 </div>
-                <p class="small text-secondary-adaptive mb-0">{{ ch.text }}</p>
-              </div>
-              {% endfor %}
+              </template>
             </div>
           </div>
         </div>
@@ -778,6 +784,15 @@
     }
     return {
       cards: parsed,
+      init() {
+        window.addEventListener('ltss:flashcards-hydrated', (ev) => {
+          if (ev.detail && Array.isArray(ev.detail) && ev.detail.length) {
+            this.cards = ev.detail;
+            this.idx = 0;
+            this.flipped = false;
+          }
+        });
+      },
       idx: 0,
       flipped: false,
       showHint: false,
@@ -813,6 +828,20 @@
     }
     const chapters = data.chapters || [];
     return {
+      chaptersList: chapters,
+      audioTitle: data.title || '',
+      audioSummary: data.summary || '',
+      init() {
+        window.addEventListener('ltss:audio-hydrated', (ev) => {
+          if (ev.detail) {
+            if (ev.detail.title) this.audioTitle = ev.detail.title;
+            if (ev.detail.summary) this.audioSummary = ev.detail.summary;
+            if (Array.isArray(ev.detail.chapters) && ev.detail.chapters.length) {
+              this.chaptersList = ev.detail.chapters;
+            }
+          }
+        });
+      },
       playing: false,
       activeChapter: 0,
       rate: '1',
@@ -832,14 +861,15 @@
         if (this.playing) this.speakFrom(this.activeChapter);
       },
       speakFrom(idx) {
-        if (!chapters.length) return;
+        const list = this.chaptersList || chapters;
+        if (!list.length) return;
         this.activeChapter = idx;
         if (!window.speechSynthesis || typeof SpeechSynthesisUtterance === 'undefined') {
           this.playing = false;
           return;
         }
         window.speechSynthesis.cancel();
-        const ch = chapters[idx];
+        const ch = list[idx];
         const utter = new SpeechSynthesisUtterance(`${ch.heading}. ${ch.text}`);
         utter.lang = window.LTSS_LANG_BCP47 || 'en-US';
         if (window.pickVoiceForBcp47) {
@@ -849,7 +879,7 @@
         utter.rate = parseFloat(this.rate || '1') || 1;
         this.playing = true;
         utter.onend = () => {
-          if (this.playing && idx + 1 < chapters.length) {
+          if (this.playing && idx + 1 < list.length) {
             this.speakFrom(idx + 1);
           } else {
             this.playing = false;
@@ -870,6 +900,58 @@
         'courseVideoDubBtn',
         'courseVideoLiveCaption'
       );
+    }
+  });
+  {% endif %}
+
+  {% if needs_live_hydration and active_step %}
+  document.addEventListener('DOMContentLoaded', async () => {
+    const pill = document.getElementById('courseHydrateBanner');
+    try {
+      const resp = await fetch('/i18n/hydrate/course/{{ course.id }}/?step={{ active_step.step_key|urlencode }}', {
+        method: 'POST',
+        headers: { 'X-CSRFToken': window.getLtssCsrf ? window.getLtssCsrf() : '' },
+        credentials: 'same-origin'
+      });
+      const data = await resp.json();
+      if (data && data.success) {
+        const tEl = document.getElementById('coursePlayerTitle');
+        if (tEl && data.course_title) tEl.textContent = data.course_title;
+        const dEl = document.getElementById('coursePlayerDomain');
+        if (dEl && data.course_domain) dEl.textContent = data.course_domain;
+        const aTitle = document.getElementById('activeStepTitle');
+        if (aTitle && data.active_title) aTitle.textContent = data.active_title;
+        const aSub = document.getElementById('activeStepSubtitle');
+        if (aSub && data.active_subtitle) aSub.textContent = data.active_subtitle;
+
+        if (data.sop_markdown) {
+          const el = document.getElementById('lessonSopRaw');
+          if (el) el.value = data.sop_markdown;
+        }
+        if (data.transcript_markdown) {
+          const el = document.getElementById('lessonTransRaw');
+          if (el) el.value = data.transcript_markdown;
+        }
+        if (data.content_markdown) {
+          const el = document.getElementById('courseDocRaw');
+          if (el) el.value = data.content_markdown;
+        }
+        renderLessonMarkdown();
+
+        if (data.flashcards && data.flashcards.length) {
+          window.dispatchEvent(new CustomEvent('ltss:flashcards-hydrated', { detail: data.flashcards }));
+        }
+        if (data.audio_overview) {
+          window.dispatchEvent(new CustomEvent('ltss:audio-hydrated', { detail: data.audio_overview }));
+        }
+      }
+    } catch (e) {
+      // Keep original English smoothly if network offline
+    } finally {
+      if (pill) {
+        pill.style.opacity = '0';
+        setTimeout(() => pill.remove(), 300);
+      }
     }
   });
   {% endif %}

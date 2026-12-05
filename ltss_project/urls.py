@@ -71,6 +71,11 @@ urlpatterns = [
     # User Language & Profile Preferences (All Roles: Admin -> Learner)
     path("preferences/", views.preferences_view, name="preferences"),
     path("preferences/language/", views.set_language_preference_api, name="set_language_preference"),
+    # Fast Parallel Async Hydration APIs for Instant Non-Blocking Language Switches
+    path("i18n/hydrate/catalog/", views.hydrate_catalog_i18n_api, name="hydrate_catalog_i18n"),
+    path("i18n/hydrate/course/<int:course_id>/", views.hydrate_course_i18n_api, name="hydrate_course_i18n"),
+    path("i18n/hydrate/session/<int:session_id>/", views.hydrate_session_i18n_api, name="hydrate_session_i18n"),
+    path("i18n/hydrate/workspace/<int:workspace_id>/", views.hydrate_workspace_i18n_api, name="hydrate_workspace_i18n"),
     # Settings & User RBAC
     path("settings/", views.settings_view, name="settings"),
     path("settings/gemini-models/", views.fetch_gemini_models_api, name="fetch_gemini_models"),

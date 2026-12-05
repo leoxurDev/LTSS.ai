@@ -19,6 +19,12 @@
               {{ total_certificates }} Certificate{{ total_certificates|pluralize }} Earned
             </span>
             {% endif %}
+            {% if needs_live_hydration %}
+            <span id="catalogHydrateBanner" class="ltss-hydrate-pill">
+              <span class="ltss-mini-orb" style="width: 12px; height: 12px;" aria-hidden="true"></span>
+              <span>{{ ui.translating_live }}</span>
+            </span>
+            {% endif %}
             {% if mandatory_summary.total > 0 %}
             <span class="badge {% if mandatory_summary.overdue > 0 %}bg-danger text-white{% elif mandatory_summary.pending > 0 %}bg-warning text-dark{% else %}bg-success text-white{% endif %} px-2.5 py-0.5" style="font-size: 0.7rem;">
               Mandatory: {{ mandatory_summary.completed }}/{{ mandatory_summary.total }} Completed{% if mandatory_summary.overdue > 0 %} ({{ mandatory_summary.overdue }} Overdue){% endif %}
@@ -106,6 +112,7 @@
   <div class="adaptive-grid-cards">
     {% for card in course_cards %}
     <article class="glass-panel glass-card-interactive p-0 overflow-hidden d-flex flex-column justify-content-between"
+             data-course-id="{{ card.course.id }}"
              data-course-meta="{{ card.course.title|lower }} {{ card.display_title|lower }} {{ card.course.domain|lower }} {{ card.display_domain|lower }} {{ card.display_description|lower }}"
              x-show="!liveSearch.trim() || $el.dataset.courseMeta.includes(liveSearch.trim().toLowerCase())">
       <div>
@@ -113,7 +120,7 @@
         <div class="p-3 p-md-4 text-white position-relative"
              style="background: linear-gradient(135deg, #1e293b 0%, #3730a3 55%, #0284c7 100%);">
           <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
-            <span class="badge px-2 py-1 fw-semibold" style="background: rgba(255,255,255,0.18); backdrop-filter: blur(8px); font-size: 0.68rem;">
+            <span class="badge px-2 py-1 fw-semibold ltss-card-domain" style="background: rgba(255,255,255,0.18); backdrop-filter: blur(8px); font-size: 0.68rem;">
               {{ card.display_domain }}
             </span>
             <div class="d-flex align-items-center gap-1">
@@ -128,7 +135,7 @@
             </div>
           </div>
           <h3 class="fw-bold mb-1 lh-sm" style="font-size: 1.08rem;">
-            <a href="/courses/{{ card.course.id }}/" class="text-white text-decoration-none">
+            <a href="/courses/{{ card.course.id }}/" class="text-white text-decoration-none ltss-card-title">
               {{ card.display_title }}
             </a>
           </h3>
@@ -138,7 +145,7 @@
         </div>
 
         <div class="p-3 pb-2">
-          <p class="small text-muted-adaptive mb-3">{{ card.display_description|truncatechars:125 }}</p>
+          <p class="small text-muted-adaptive mb-3 ltss-card-desc">{{ card.display_description|truncatechars:125 }}</p>
 
           <div class="d-flex flex-wrap gap-1 mb-3">
             <span class="badge glass-pill px-2 py-1" style="font-size: 0.68rem;">{{ card.stats.videos }} Video{{ card.stats.videos|pluralize }}</span>
@@ -216,4 +223,41 @@
   </section>
   {% endif %}
 </div>
+{% endblock %}
+
+{% block extra_scripts %}
+{% if needs_live_hydration %}
+<script>
+  document.addEventListener('DOMContentLoaded', async () => {
+    const pill = document.getElementById('catalogHydrateBanner');
+    try {
+      const res = await fetch('/i18n/hydrate/catalog/', {
+        method: 'POST',
+        headers: { 'X-CSRFToken': window.getLtssCsrf ? window.getLtssCsrf() : '' },
+        credentials: 'same-origin'
+      });
+      const data = await res.json();
+      if (data && data.success && data.courses) {
+        Object.entries(data.courses).forEach(([cid, info]) => {
+          const card = document.querySelector(`article[data-course-id="${cid}"]`);
+          if (!card) return;
+          const t = card.querySelector('.ltss-card-title');
+          const d = card.querySelector('.ltss-card-desc');
+          const dom = card.querySelector('.ltss-card-domain');
+          if (t && info.title) t.textContent = info.title;
+          if (d && info.description) d.textContent = info.description.slice(0, 125);
+          if (dom && info.domain) dom.textContent = info.domain;
+        });
+      }
+    } catch (e) {
+      // Leave clean source text
+    } finally {
+      if (pill) {
+        pill.style.opacity = '0';
+        setTimeout(() => pill.remove(), 300);
+      }
+    }
+  });
+</script>
+{% endif %}
 {% endblock %}
