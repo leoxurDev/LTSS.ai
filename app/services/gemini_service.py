@@ -461,12 +461,32 @@ def _sample_evenly(items: List[Dict[str, Any]], max_count: int = 40) -> List[Dic
     return [items[int(i * step)] for i in range(max_count)]
 
 
+def build_language_directive(target_language: Optional[str] = None) -> str:
+    """Return strict LLM output-language instructions while preserving code & Mermaid syntax."""
+    code = (target_language or get_setting("default_language", "en") or "en").strip() or "en"
+    if code.lower() in ("en", "en-us", "en-gb", "auto"):
+        return ""
+    try:
+        from core.services.i18n_service import get_language_meta
+
+        meta = get_language_meta(code)
+        lang_label = f"{meta['english_name']} ({meta['native_name']}) [code={meta['code']}]"
+    except Exception:
+        lang_label = code
+    return (
+        f"\nTARGET OUTPUT LANGUAGE (MANDATORY): Write ALL narrative prose, explanations, headings, section titles, tables, "
+        f"beginner takeaways, step instructions, questions, answer choices, flashcards, and spoken dialogue in {lang_label}.\n"
+        f"- Keep programming code, shell commands, URLs, `/media/db/<id>/` image paths, and Mermaid diagram keywords (`flowchart TD`, `graph TD`, `sequenceDiagram`) syntactically valid.\n"
+    )
+
+
 def generate_multimodal_transcript(
     file_path: str,
     sme_name: Optional[str] = None,
     session_name: Optional[str] = None,
     model_name: Optional[str] = None,
     duration_seconds: float = 0.0,
+    target_language: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
     """
     Uploads media to Gemini File API and generates a complete, timestamped,
@@ -481,10 +501,12 @@ def generate_multimodal_transcript(
         else "Cover the ENTIRE video from 00:00 through the very end without skipping later topics."
     )
 
+    lang_rule = build_language_directive(target_language)
     prompt = f"""
 You are a precision multimodal technical transcriber creating an accurate educational & engineering record for session '{session_name or 'Technical Walkthrough'}'.
 Speaker / Presenter: {speaker_label}.
 {duration_hint}
+{lang_rule}
 
 STRICT ACCURACY & GROUNDING RULES (ZERO HALLUCINATION):
 1. Transcribe ONLY what is ACTUALLY spoken, typed on screen, written in code editors/terminals/browser DevTools, or displayed on slides in THIS video.
@@ -527,6 +549,7 @@ Return ONLY a valid JSON array of objects (no markdown backticks or extra text o
                 break
             cont_prompt = f"""
 CONTINUATION REQUIRED: Your previous transcription stopped at timestamp {_format_ts(max_ts)} ({int(max_ts)}s), but the recording continues until {_format_ts(duration_seconds)} ({int(duration_seconds)}s).
+{lang_rule}
 
 Continue transcribing ONLY from timestamp {_format_ts(max_ts)} through the end of the recording at {_format_ts(duration_seconds)}.
 - Do NOT repeat segments before {_format_ts(max_ts)}.
@@ -712,6 +735,7 @@ def refine_transcript_document(
     raw_transcript_md: str,
     frames: Optional[List[Dict[str, Any]]] = None,
     model_name: Optional[str] = None,
+    target_language: Optional[str] = None,
 ) -> str:
     """
     AI editorial pass that transforms a raw spoken transcript into a complete,
@@ -728,9 +752,11 @@ def refine_transcript_document(
         if f_items:
             frame_list_str = "AVAILABLE VERIFIED KEYFRAME IMAGES TO PLACE INLINE (SKIP ANY MEME/CUTAWAY FRAMES):\n" + "\n".join(f_items)
 
+    lang_rule = build_language_directive(target_language)
     prompt = f"""
 You are a Master Technical Educator & Documentation Architect.
 Transform the raw session transcript below into a publication-grade **Master Technical & Learning Transcript** covering the ENTIRE video from `00:00` through the end (`{duration or 'End'}`) so BOTH a complete beginner (layman) and a senior engineer can read it effortlessly and master the topic.
+{lang_rule}
 
 SESSION METADATA:
 - Workspace: {app_name}
@@ -885,7 +911,8 @@ def generate_application_system_understanding_document(
     selected_sessions: List[Dict[str, Any]],
     focus_topics: Optional[str] = None,
     sme_lead: Optional[str] = None,
-    model_name: Optional[str] = None
+    model_name: Optional[str] = None,
+    target_language: Optional[str] = None,
 ) -> str:
     """
     Synthesizes an exhaustive, strictly source-grounded, Layman-to-Expert Technical Understanding Book (TUD)
@@ -963,8 +990,10 @@ For EVERY major topic / technology / workflow taught in the sessions, organize y
 3. **Becoming an Expert (Under-the-Hood Mechanics, Common Mistakes & Best Practices)**: Explain internal engine/system behavior as grounded in the domain (e.g., browser parsing/DOM/CSSOM, CSS specificity/cascade, JS execution context/hoisting/V8 JIT, or whatever real system the videos cover), highlight classic traps beginners hit and how pros avoid them.
 """
 
+    lang_rule = build_language_directive(target_language)
     part1_prompt = f"""
 You are a World-Class Technical Educator & Principal Subject Matter Author (famous for turning complex engineering topics into crystal-clear "Layman-to-Expert" books).
+{lang_rule}
 Author **PART I (Title, Overview, Clean Table of Contents, Foundations, and First Half of Core Technical Chapters)** of a complete, self-contained **Technical Understanding Reference Book ("Small Book")** for:
 - Workspace: {app_name}
 - Scope & Purpose: {app_description or 'Complete Layman-to-Expert Technical Mastery Guide'}
@@ -993,6 +1022,7 @@ SOURCE SESSION TRANSCRIPTS & SOPs:
 
     part2_prompt = f"""
 You are continuing the **Layman-to-Expert Technical Understanding Book** for Workspace "{app_name}".
+{lang_rule}
 Part I has already covered the Book Overview, Complete Book Map, Foundations, and initial topic chapters.
 Now author **PART II (All Remaining Session Topics + End-to-End Integration, Debugging Guide, Reference Cheatsheet & Practice Labs)** in full depth, continuing chapter numbering seamlessly from Part I without repeating Part I content.
 
@@ -1031,7 +1061,8 @@ def generate_standard_operating_procedure(
     session_name: str,
     sme_name: Optional[str] = None,
     visual_frames: Optional[List[Dict[str, Any]]] = None,
-    model_name: Optional[str] = None
+    model_name: Optional[str] = None,
+    target_language: Optional[str] = None,
 ) -> str:
     """
     Generates an actionable, beginner-accessible yet technically exhaustive SOP / Practical Playbook
@@ -1051,11 +1082,13 @@ def generate_standard_operating_procedure(
                 + "\n\nIMAGE PLACEMENT RULE: Embed matching technical screenshots on their OWN blank-line-separated paragraph (`![Clear Description of What Screen Shows](/media/db/<id>/)`). NEVER put image markdown inside bullet items or tables.\n"
             )
 
+    lang_rule = build_language_directive(target_language)
     prompt = f"""
 You are a Master Technical Educator & Senior Practitioner writing an actionable **Standard Operating Procedure (SOP) & Practical Implementation Guide** for:
 - Workspace: {app_name}
 - Session / Topic: {session_name}
 - Author / SME: {sme_name or 'Subject Matter Expert'}
+{lang_rule}
 
 {frames_context}
 
@@ -1252,7 +1285,8 @@ def enrich_standard_operating_procedure(
     session_name: str,
     sme_name: Optional[str] = None,
     visual_frames: Optional[List[Dict[str, Any]]] = None,
-    model_name: Optional[str] = None
+    model_name: Optional[str] = None,
+    target_language: Optional[str] = None,
 ) -> str:
     """Enriches an existing SOP with deeper Layman-to-Expert explanations, grounded examples, checks, troubleshooting, and diagrams."""
     frames_context = ""
@@ -1268,11 +1302,13 @@ def enrich_standard_operating_procedure(
                 + "\n".join(lines)
             )
 
+    lang_rule = build_language_directive(target_language)
     prompt = f"""
 You are a Master Technical Educator & Senior Practitioner enriching an existing SOP / Practical Guide so that BOTH a complete beginner (layman) and a senior engineer can master every detail of:
 - Workspace: {app_name}
 - Session: {session_name}
 - SME / Owner: {sme_name or 'Subject Matter Expert'}
+{lang_rule}
 
 {frames_context}
 
@@ -1309,6 +1345,7 @@ def workspace_copilot_qa(
     tud_content: str = "",
     chat_history: Optional[List[Dict[str, str]]] = None,
     model_name: Optional[str] = None,
+    target_language: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Answers technical Q&A across an entire Workspace's transcripts, SOPs, enriched SOPs, and TUD."""
     ctx_blocks = []
@@ -1331,9 +1368,11 @@ def workspace_copilot_qa(
     recent_block = f"RECENT CONVERSATION:\n{history_str}" if history_str else ""
     kb_block = "\n".join(ctx_blocks)
 
+    lang_rule = build_language_directive(target_language)
     prompt = f"""
 You are the dedicated AI Technical Copilot for the Workspace "{workspace_name}" ({workspace_domain}).
 Answer the user's question accurately, concisely, and strictly grounded in the Workspace's TUD/SUD, generated SOPs, enriched SOPs, and session transcripts provided below.
+{lang_rule}
 
 RULES:
 - Cite which Session or Document (TUD / SOP / Transcript) supports your answer.
@@ -1438,6 +1477,7 @@ def generate_workspace_assessment(
     tud_content: str = "",
     question_count: int = 12,
     model_name: Optional[str] = None,
+    target_language: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
     """
     Generates a balanced technical certification assessment grounded strictly in
@@ -1459,9 +1499,11 @@ def generate_workspace_assessment(
     if not kb_context.strip():
         raise ValueError("Cannot generate assessment without transcripts, SOPs, or TUD content.")
 
+    lang_rule = build_language_directive(target_language)
     prompt = f"""
 You are a Principal Engineering Assessment Architect & Technical Examiner for "{workspace_name}" ({workspace_domain}).
 Generate a comprehensive technical mastery assessment of EXACTLY {question_count} rigorous questions grounded strictly in the provided Video Transcripts, Technical SOPs, and Technical Understanding Document (TUD).
+{lang_rule}
 
 MANDATORY QUESTION MIX ({question_count} TOTAL):
 1. **"single_choice"** (Choose the Best Answer — ~35% of questions): 4 realistic technical choices (`options`), 1 exact `correct_answer` integer index (`0..3`).
@@ -1583,11 +1625,13 @@ def generate_course_study_assets(
     course_title: str,
     domain: str,
     knowledge_context: str,
+    target_language: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Generate grounded flashcards and podcast-style audio overview script via Gemini REST."""
-    settings = get_all_settings()
-    model_name = settings.get("gemini_model", "gemini-2.5-flash")
+    model_name = get_setting("gemini_model", "gemini-flash-lite-latest")
+    lang_rule = build_language_directive(target_language)
     prompt = f"""You are an expert technical curriculum designer building modern interactive course study tools for "{course_title}" ({domain}).
+{lang_rule}
 
 Using ONLY the verified technical content below (transcripts, SOPs, TUD architecture guides), return a single valid JSON object matching this exact schema:
 {{

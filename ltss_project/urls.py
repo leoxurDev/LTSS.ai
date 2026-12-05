@@ -55,6 +55,8 @@ urlpatterns = [
     path("sessions/<int:session_id>/progress/", views.session_progress, name="session_progress"),
     path("sessions/<int:session_id>/generate-sop/", views.generate_session_sop, name="generate_session_sop"),
     path("sessions/<int:session_id>/enrich-sop/", views.enrich_session_sop, name="enrich_session_sop"),
+    path("sessions/<int:session_id>/subtitles.vtt", views.session_subtitles_vtt, name="session_subtitles_vtt"),
+    path("sessions/<int:session_id>/dub-script/", views.session_dub_script_api, name="session_dub_script"),
     path("sessions/<int:session_id>/prune-frames/", views.prune_session_unreferenced_frames, name="prune_session_frames"),
     path("sessions/<int:session_id>/delete/", views.delete_session, name="delete_session"),
     # Compressed DB Media Streaming & Curation (Video + Frames)
@@ -66,6 +68,9 @@ urlpatterns = [
     path("documents/<int:doc_id>/export/<str:fmt>/", views.export_document, name="export_document"),
     path("documents/<int:doc_id>/request-approval/", views.request_document_approval, name="request_approval"),
     path("review/<str:token>/", views.sme_review_view, name="sme_review"),
+    # User Language & Profile Preferences (All Roles: Admin -> Learner)
+    path("preferences/", views.preferences_view, name="preferences"),
+    path("preferences/language/", views.set_language_preference_api, name="set_language_preference"),
     # Settings & User RBAC
     path("settings/", views.settings_view, name="settings"),
     path("settings/gemini-models/", views.fetch_gemini_models_api, name="fetch_gemini_models"),

@@ -83,6 +83,24 @@ from core.services.course_builder import (
     get_course_pending_updates,
     hydrate_frozen_course_modules,
 )
+from core.services.i18n_service import (
+    SUPPORTED_LANGUAGES,
+    build_video_dub_cues,
+    build_webvtt_subtitles,
+    get_active_language_code,
+    get_language_meta,
+    get_ui_strings,
+    normalize_language_code,
+    seed_markdown_translation,
+    set_user_language,
+    translate_assessment_questions_cached,
+    translate_audio_overview_cached,
+    translate_course_metadata_cached,
+    translate_flashcards_cached,
+    translate_markdown_cached,
+    translate_plain_text_cached,
+    translate_segments_cached,
+)
 from core.services.media_compression import (
     MAX_UPLOAD_BYTES,
     compress_and_store_video,
@@ -295,6 +313,12 @@ def workspace_detail(request, workspace_id: int):
         .select_related("profile")
         .order_by("first_name", "username")
     )
+    active_lang = get_active_language_code(request.user, request)
+    display_tud_content = (
+        translate_markdown_cached(tud_doc.content, active_lang, kind="tud")
+        if tud_doc
+        else ""
+    )
 
     return render(
         request,
@@ -304,6 +328,7 @@ def workspace_detail(request, workspace_id: int):
             "sessions": sessions,
             "transcribed_sessions": transcribed_sessions,
             "tud_doc": tud_doc,
+            "display_tud_content": display_tud_content,
             "revisions": revisions,
             "latest_approval": latest_approval,
             "assessment_rows": assessment_rows,
@@ -460,6 +485,7 @@ def generate_workspace_tud(request, workspace_id: int):
     if not sessions_data:
         return redirect(f"/workspaces/{workspace.id}/?tab=tud&error=no_transcripts")
 
+    active_lang = get_active_language_code(request.user, request)
     try:
         raw_md = generate_application_system_understanding_document(
             app_name=workspace.name,
@@ -467,10 +493,12 @@ def generate_workspace_tud(request, workspace_id: int):
             selected_sessions=sessions_data,
             focus_topics=final_focus,
             sme_lead=request.user.username,
+            target_language=active_lang,
         )
     except Exception as exc:
         return redirect(f"/workspaces/{workspace.id}/?tab=tud&error={quote(str(exc)[:260])}")
     tud_md = sanitize_markdown_mermaid(raw_md)
+    seed_markdown_translation(tud_md, active_lang, kind="tud")
 
     existing = workspace.documents.filter(doc_type__in=["TUD", "SUD"], session__isnull=True).first()
     if not existing:
@@ -750,6 +778,17 @@ def session_detail(request, session_id: int):
     doc_ids = [d.id for d in (transcript_doc, sop_doc) if d is not None]
     revisions = Revision.objects.filter(document_id__in=doc_ids).order_by("-created_at", "-version")
     latest_approval = ApprovalRequest.objects.filter(session=sess).first()
+    active_lang = get_active_language_code(request.user, request)
+    display_transcript_content = (
+        translate_markdown_cached(transcript_doc.content, active_lang, kind="transcript")
+        if transcript_doc
+        else ""
+    )
+    display_sop_content = (
+        translate_markdown_cached(sop_doc.content, active_lang, kind="sop")
+        if sop_doc
+        else ""
+    )
 
     return render(
         request,
@@ -759,6 +798,8 @@ def session_detail(request, session_id: int):
             "workspace": sess.workspace,
             "transcript_doc": transcript_doc,
             "sop_doc": sop_doc,
+            "display_transcript_content": display_transcript_content,
+            "display_sop_content": display_sop_content,
             "segments": segments,
             "frames": frames,
             "primary_media": primary_media,
@@ -795,7 +836,12 @@ def process_session_ai(request, session_id: int):
     set_processing_progress(
         session_id, 1, "Queued", "Starting compressed media extraction & Gemini AI pipeline...", 2
     )
-    t = threading.Thread(target=execute_ai_pipeline, args=(session_id,), daemon=True)
+    active_lang = get_active_language_code(request.user, request)
+    t = threading.Thread(
+        target=execute_ai_pipeline,
+        args=(session_id, active_lang),
+        daemon=True,
+    )
     t.start()
     return JsonResponse({"success": True, "session_id": session_id})
 
@@ -904,6 +950,7 @@ def generate_session_sop(request, session_id: int):
                 }
             )
 
+    active_lang = get_active_language_code(request.user, request)
     try:
         raw_sop = generate_standard_operating_procedure(
             transcript_text=transcript_text,
@@ -911,12 +958,14 @@ def generate_session_sop(request, session_id: int):
             session_name=sess.name,
             sme_name=sess.sme_name or "SME",
             visual_frames=visual_frames,
+            target_language=active_lang,
         )
     except Exception as exc:
         sess.error_message = f"AI SOP generation temporarily unavailable across fallback models (check model selection in Settings): {str(exc)[:260]}"
         sess.save(update_fields=["error_message", "updated_at"])
         return redirect(f"/sessions/{sess.id}/?tab=sop")
     sop_md = sanitize_markdown_mermaid(raw_sop)
+    seed_markdown_translation(sop_md, active_lang, kind="sop")
 
     sop_doc = sess.documents.filter(doc_type="SOP").first()
     if not sop_doc:
@@ -982,6 +1031,7 @@ def enrich_session_sop(request, session_id: int):
             }
         )
 
+    active_lang = get_active_language_code(request.user, request)
     try:
         enriched_md = sanitize_markdown_mermaid(
             enrich_standard_operating_procedure(
@@ -991,8 +1041,10 @@ def enrich_session_sop(request, session_id: int):
                 session_name=sess.name,
                 sme_name=sess.sme_name or "SME",
                 visual_frames=visual_frames,
+                target_language=active_lang,
             )
         )
+        seed_markdown_translation(enriched_md, active_lang, kind="sop")
     except Exception as exc:
         sess.error_message = f"AI SOP enrichment failed cleanly (select a fast Flash model in Settings): {str(exc)[:260]}"
         sess.save(update_fields=["error_message", "updated_at"])
@@ -1052,6 +1104,7 @@ def workspace_copilot_api(request, workspace_id: int):
         )
 
     tud_doc = workspace.documents.filter(doc_type__in=["TUD", "SUD"], session__isnull=True).first()
+    active_lang = get_active_language_code(request.user, request)
     try:
         res = workspace_copilot_qa(
             workspace_name=workspace.name,
@@ -1060,6 +1113,7 @@ def workspace_copilot_api(request, workspace_id: int):
             sessions_context=sessions_ctx,
             tud_content=tud_doc.content if tud_doc else "",
             chat_history=chat_history,
+            target_language=active_lang,
         )
         ans_md = res["answer_markdown"]
         model_used = res.get("model_used", "")
@@ -1324,18 +1378,23 @@ def copilot_edit_document(request, doc_id: int):
 @login_required
 def export_document(request, doc_id: int, fmt: str):
     doc = get_object_or_404(Document.objects.select_related("workspace", "session"), id=doc_id)
+    active_lang = get_active_language_code(request.user, request)
+    doc_kind = "sop" if doc.doc_type == "SOP" else ("tud" if doc.doc_type in ("TUD", "SUD") else "transcript")
+    export_content = translate_markdown_cached(doc.content, active_lang, kind=doc_kind)
+    export_title = translate_plain_text_cached(doc.title, active_lang, kind="doc_title")
     ws_name = doc.workspace.name if doc.workspace else "Workspace"
     label = "Workspace_TUD" if not doc.session else re.sub(r"[^a-zA-Z0-9_-]", "_", doc.session.name)
     safe_ws = re.sub(r"[^a-zA-Z0-9_-]", "_", ws_name)
-    base_filename = f"{safe_ws}_{label}_{doc.doc_type}_v{doc.version}"
+    lang_suffix = f"_{active_lang}" if active_lang != "en" else ""
+    base_filename = f"{safe_ws}_{label}_{doc.doc_type}_v{doc.version}{lang_suffix}"
 
     fmt_lower = fmt.lower()
     if fmt_lower == "md":
-        resp = HttpResponse(doc.content, content_type="text/markdown; charset=utf-8")
+        resp = HttpResponse(export_content, content_type="text/markdown; charset=utf-8")
         resp["Content-Disposition"] = f'attachment; filename="{base_filename}.md"'
         return resp
     if fmt_lower == "docx":
-        buf = markdown_to_docx(doc.title, doc.content, ws_name, doc.doc_type, doc.version)
+        buf = markdown_to_docx(export_title, export_content, ws_name, doc.doc_type, doc.version)
         resp = FileResponse(
             buf,
             as_attachment=True,
@@ -1344,7 +1403,7 @@ def export_document(request, doc_id: int, fmt: str):
         )
         return resp
     if fmt_lower == "pdf":
-        buf = markdown_to_pdf(doc.title, doc.content, ws_name, doc.doc_type, doc.version)
+        buf = markdown_to_pdf(export_title, export_content, ws_name, doc.doc_type, doc.version)
         resp = FileResponse(
             buf,
             as_attachment=True,
@@ -1458,7 +1517,12 @@ def settings_view(request):
                 cleaned = val.strip()
                 if key in secret_keys and ("••••" in cleaned or cleaned == ""):
                     continue
+                if key == "default_language":
+                    cleaned = normalize_language_code(cleaned)
                 set_setting(key, cleaned, is_secret=(key in secret_keys))
+        personal_lang = (request.POST.get("preferred_language") or "").strip()
+        if personal_lang:
+            set_user_language(request.user, personal_lang, request=request)
         return redirect("/settings/?saved=1")
 
     users = User.objects.select_related("profile").order_by("id")
@@ -1470,6 +1534,7 @@ def settings_view(request):
         if m and m not in available_models:
             available_models.append(m)
 
+    prof, _ = UserProfile.objects.get_or_create(user=request.user)
     return render(
         request,
         "core/settings.html",
@@ -1478,10 +1543,96 @@ def settings_view(request):
             "available_models": available_models,
             "users_list": users,
             "role_choices": ROLE_CHOICES,
+            "user_preferred_lang": normalize_language_code(prof.preferred_language),
             "saved": request.GET.get("saved") == "1",
             "user_msg": request.GET.get("user_msg", ""),
             "user_err": request.GET.get("user_err", ""),
         },
+    )
+
+
+@login_required
+def preferences_view(request):
+    """Universal Settings & Language Preferences accessible to ALL roles (Admin through Learner)."""
+    prof, _ = UserProfile.objects.get_or_create(user=request.user)
+    if request.method == "POST":
+        chosen = request.POST.get("preferred_language") or "en"
+        set_user_language(request.user, chosen, request=request)
+        return redirect("/preferences/?saved=1")
+
+    return render(
+        request,
+        "core/preferences.html",
+        {
+            "profile": prof,
+            "current_lang": get_active_language_code(request.user, request),
+            "saved": request.GET.get("saved") == "1",
+        },
+    )
+
+
+@require_POST
+def set_language_preference_api(request):
+    """Instant global language switcher endpoint for any logged-in user (or login screen session)."""
+    chosen = ""
+    if request.content_type and "application/json" in request.content_type:
+        try:
+            body = json.loads(request.body.decode("utf-8") or "{}")
+            chosen = body.get("language") or body.get("preferred_language") or ""
+        except Exception:
+            chosen = ""
+    if not chosen:
+        chosen = request.POST.get("language") or request.POST.get("preferred_language") or "en"
+
+    norm = set_user_language(request.user, chosen, request=request)
+    if (
+        request.headers.get("X-Requested-With") == "XMLHttpRequest"
+        or (request.content_type and "application/json" in request.content_type)
+    ):
+        return JsonResponse(
+            {
+                "success": True,
+                "language": norm,
+                "meta": get_language_meta(norm),
+            }
+        )
+    next_url = (request.POST.get("next") or request.META.get("HTTP_REFERER") or "/").strip()
+    if not next_url.startswith("/"):
+        next_url = "/"
+    return redirect(next_url)
+
+
+@login_required
+def session_subtitles_vtt(request, session_id: int):
+    """Serve WebVTT subtitles translated into the viewer's chosen language."""
+    sess = get_object_or_404(Session, id=session_id)
+    active_lang = get_active_language_code(request.user, request)
+    segs = list(sess.transcript_segments.all())
+    translated = translate_segments_cached(segs, active_lang)
+    vtt_text = build_webvtt_subtitles(translated)
+    resp = HttpResponse(vtt_text, content_type="text/vtt; charset=utf-8")
+    resp["Cache-Control"] = "no-store"
+    return resp
+
+
+@login_required
+def session_dub_script_api(request, session_id: int):
+    """Serve synchronized Web Speech dub cues and BCP-47 voice language for the video player."""
+    sess = get_object_or_404(Session, id=session_id)
+    active_lang = get_active_language_code(request.user, request)
+    meta = get_language_meta(active_lang)
+    segs = list(sess.transcript_segments.all())
+    translated = translate_segments_cached(segs, active_lang)
+    cues = build_video_dub_cues(translated)
+    return JsonResponse(
+        {
+            "success": True,
+            "language": active_lang,
+            "bcp47": meta["bcp47"],
+            "native_name": meta["native_name"],
+            "english_name": meta["english_name"],
+            "cues": cues,
+        }
     )
 
 
@@ -1622,6 +1773,7 @@ def refine_session_transcript(request, session_id: int):
             }
         )
 
+    active_lang = get_active_language_code(request.user, request)
     try:
         refined_md = refine_transcript_document(
             app_name=sess.workspace.name,
@@ -1631,7 +1783,9 @@ def refine_session_transcript(request, session_id: int):
             duration=sess.duration,
             raw_transcript_md=trans_doc.content,
             frames=frames,
+            target_language=active_lang,
         )
+        seed_markdown_translation(refined_md, active_lang, kind="transcript")
         diff_res = calculate_diff(trans_doc.content, refined_md)
         trans_doc.content = refined_md
         trans_doc.version += 1
@@ -1719,6 +1873,7 @@ def generate_workspace_assessment_view(request, workspace_id: int):
     if not knowledge_sources and not tud_text.strip():
         return redirect(f"/workspaces/{workspace.id}/?tab=assessments&error=Generate+transcripts,+SOPs,+or+TUD+first.")
 
+    active_lang = get_active_language_code(request.user, request)
     try:
         questions = generate_workspace_assessment(
             workspace_name=workspace.name,
@@ -1726,6 +1881,7 @@ def generate_workspace_assessment_view(request, workspace_id: int):
             knowledge_sources=knowledge_sources,
             tud_content=tud_text,
             question_count=q_count,
+            target_language=active_lang,
         )
     except Exception as exc:
         return redirect(f"/workspaces/{workspace.id}/?tab=assessments&error={quote(str(exc)[:260])}")
@@ -1812,29 +1968,44 @@ def take_assessment_view(request, assessment_id: int):
         else None
     )
 
+    active_lang = get_active_language_code(request.user, request)
+    translated_questions = translate_assessment_questions_cached(full_questions, active_lang)
+    display_title = translate_plain_text_cached(assess.title, active_lang, kind="assess_title")
+    display_desc = translate_plain_text_cached(assess.description, active_lang, kind="assess_desc")
+    display_course_title = (
+        translate_plain_text_cached(course_obj.title, active_lang, kind="course_title")
+        if course_obj
+        else ""
+    )
+
     return render(
         request,
         "core/assessment_take.html",
         {
             "assessment": assess,
+            "display_assessment_title": display_title,
+            "display_assessment_desc": display_desc,
             "workspace": assess.workspace,
             "course": course_obj,
+            "display_course_title": display_course_title,
             "earned_certificate": earned_certificate,
-            "questions": _strip_answer_keys(full_questions),
+            "questions": _strip_answer_keys(translated_questions),
             "latest_attempt": latest_attempt,
             "past_attempts": past_attempts,
         },
     )
 
 
-def _format_answer_key_markdown(assess: Assessment) -> str:
+def _format_answer_key_markdown(assess: Assessment, questions_override: list = None, title_override: str = "") -> str:
+    q_list = questions_override if questions_override is not None else (assess.questions_json or [])
+    head_title = title_override or assess.title
     lines = [
-        f"# Official SME Answer Key: {assess.title}\n",
+        f"# Official SME Answer Key: {head_title}\n",
         f"**Workspace:** {assess.workspace.name}  ",
         f"**Pass Threshold:** {assess.pass_percentage}% Required  ",
-        f"**Total Questions:** {len(assess.questions_json or [])}  \n---\n",
+        f"**Total Questions:** {len(q_list)}  \n---\n",
     ]
-    for idx, q in enumerate(assess.questions_json or [], start=1):
+    for idx, q in enumerate(q_list, start=1):
         qtype = q.get("type", "single_choice").replace("_", " ").title()
         lines.append(f"## Question {idx} [{qtype}] — {q.get('topic', '')}\n")
         if q.get("scenario"):
@@ -1869,8 +2040,10 @@ def _format_answer_key_markdown(assess: Assessment) -> str:
 @require_permission("can_view_answer_key")
 def assessment_answer_key_view(request, assessment_id: int):
     assess = get_object_or_404(Assessment.objects.select_related("workspace"), id=assessment_id)
+    active_lang = get_active_language_code(request.user, request)
+    t_questions = translate_assessment_questions_cached(assess.questions_json or [], active_lang)
     enriched_questions = []
-    for idx, q in enumerate(assess.questions_json or [], start=1):
+    for idx, q in enumerate(t_questions, start=1):
         item = dict(q)
         item["number"] = idx
         if q.get("type") == "matching":
@@ -1911,7 +2084,10 @@ def assessment_answer_key_view(request, assessment_id: int):
 @require_permission("can_view_answer_key")
 def export_assessment_answer_key(request, assessment_id: int, fmt: str):
     assess = get_object_or_404(Assessment.objects.select_related("workspace"), id=assessment_id)
-    md = _format_answer_key_markdown(assess)
+    active_lang = get_active_language_code(request.user, request)
+    t_qs = translate_assessment_questions_cached(assess.questions_json or [], active_lang)
+    t_title = translate_plain_text_cached(assess.title, active_lang, kind="assess_title")
+    md = _format_answer_key_markdown(assess, questions_override=t_qs, title_override=t_title)
     safe_ws = re.sub(r"[^a-zA-Z0-9_-]", "_", assess.workspace.name)
     fname = f"{safe_ws}_SME_Answer_Key_A{assess.id}"
 
@@ -1921,10 +2097,10 @@ def export_assessment_answer_key(request, assessment_id: int, fmt: str):
         resp["Content-Disposition"] = f'attachment; filename="{fname}.md"'
         return resp
     if f_lower == "docx":
-        buf = markdown_to_docx(assess.title, md, assess.workspace.name, "SME_ANSWER_KEY", 1)
+        buf = markdown_to_docx(t_title, md, assess.workspace.name, "SME_ANSWER_KEY", 1)
         return FileResponse(buf, as_attachment=True, filename=f"{fname}.docx")
     if f_lower == "pdf":
-        buf = markdown_to_pdf(assess.title, md, assess.workspace.name, "SME_ANSWER_KEY", 1)
+        buf = markdown_to_pdf(t_title, md, assess.workspace.name, "SME_ANSWER_KEY", 1)
         return FileResponse(buf, as_attachment=True, filename=f"{fname}.pdf")
     raise Http404("Unsupported export format")
 
@@ -2097,10 +2273,14 @@ def courses_catalog_view(request):
         for a in CourseAssignment.objects.filter(assignee=request.user).select_related("assigned_by")
     }
 
+    active_lang = get_active_language_code(request.user, request)
     mandatory_summary = {"total": 0, "completed": 0, "overdue": 0, "pending": 0}
     course_cards = []
     for course in qs:
         modules, stats = hydrate_frozen_course_modules(course, user=request.user)
+        c_meta = translate_course_metadata_cached(
+            course.title, course.description, course.domain, active_lang
+        )
         prog = progress_map.get(course.id)
         done_set = set(prog.completed_steps or []) if prog else set()
         for m in modules:
@@ -2140,6 +2320,9 @@ def courses_catalog_view(request):
         course_cards.append(
             {
                 "course": course,
+                "display_title": c_meta["title"],
+                "display_description": c_meta["description"],
+                "display_domain": c_meta["domain"],
                 "stats": stats,
                 "total_steps": total_steps,
                 "completed_steps": done_count,
@@ -2203,7 +2386,8 @@ def sync_workspace_course_view(request, workspace_id: int):
 
     push_latest = (request.POST.get("push_latest") or "").lower() in ("1", "true", "yes", "on")
     if push_latest or not existed:
-        build_and_freeze_course_snapshot(course, updated_by=request.user)
+        active_lang = get_active_language_code(request.user, request)
+        build_and_freeze_course_snapshot(course, updated_by=request.user, target_language=active_lang)
 
     next_url = request.POST.get("next") or f"/courses/{course.id}/"
     return redirect(next_url if next_url.startswith("/") else f"/courses/{course.id}/")
@@ -2213,7 +2397,8 @@ def sync_workspace_course_view(request, workspace_id: int):
 @require_permission("can_publish_course")
 def publish_latest_course_data_view(request, course_id: int):
     course = get_object_or_404(Course.objects.select_related("workspace"), id=course_id)
-    build_and_freeze_course_snapshot(course, updated_by=request.user)
+    active_lang = get_active_language_code(request.user, request)
+    build_and_freeze_course_snapshot(course, updated_by=request.user, target_language=active_lang)
     next_url = request.POST.get("next") or f"/courses/{course.id}/"
     return redirect(next_url if next_url.startswith("/") else f"/courses/{course.id}/")
 
@@ -2513,11 +2698,63 @@ def course_player_view(request, course_id: int):
         "exam": next((m["step_key"] for m in modules if m.get("kind") == "assessment"), None),
     }
 
+    active_lang = get_active_language_code(request.user, request)
+    c_meta = translate_course_metadata_cached(
+        course.title, course.description, course.domain, active_lang
+    )
+    localized_cards = translate_flashcards_cached(raw_cards, active_lang)
+    localized_audio = translate_audio_overview_cached(course.audio_overview_script or {}, active_lang)
+
+    if active_step:
+        active_step = dict(active_step)
+        if active_step.get("sop_content_snapshot"):
+            active_step["sop_content_snapshot"] = translate_markdown_cached(
+                active_step["sop_content_snapshot"], active_lang, kind="sop"
+            )
+        if active_step.get("transcript_content_snapshot"):
+            active_step["transcript_content_snapshot"] = translate_markdown_cached(
+                active_step["transcript_content_snapshot"], active_lang, kind="transcript"
+            )
+        if active_step.get("content_snapshot"):
+            active_step["content_snapshot"] = translate_markdown_cached(
+                active_step["content_snapshot"], active_lang, kind="tud"
+            )
+        if active_step.get("assessment_description"):
+            active_step["assessment_description"] = translate_plain_text_cached(
+                active_step["assessment_description"], active_lang, kind="assess_desc"
+            )
+        if active_step.get("title"):
+            active_step["title"] = translate_plain_text_cached(
+                active_step["title"], active_lang, kind="module_title"
+            )
+        if active_step.get("subtitle"):
+            active_step["subtitle"] = translate_plain_text_cached(
+                active_step["subtitle"], active_lang, kind="module_sub"
+            )
+        if active_step.get("bit_clips"):
+            t_clips = []
+            for clip in active_step["bit_clips"]:
+                nc = dict(clip)
+                nc["title"] = translate_plain_text_cached(
+                    clip.get("title", ""), active_lang, kind="clip_title"
+                )
+                t_clips.append(nc)
+            active_step["bit_clips"] = t_clips
+
+    for sec in core_sections:
+        sec["title"] = translate_plain_text_cached(sec["title"], active_lang, kind="sec_title")
+        for st in sec["steps"]:
+            st["title"] = translate_plain_text_cached(st["title"], active_lang, kind="module_title")
+    for st in studio_modules:
+        st["title"] = translate_plain_text_cached(st["title"], active_lang, kind="module_title")
+
     return render(
         request,
         "core/course_player.html",
         {
             "course": course,
+            "display_course_title": c_meta["title"],
+            "display_course_domain": c_meta["domain"],
             "workspace": course.workspace,
             "modules": modules,
             "core_modules": core_modules,
@@ -2534,8 +2771,8 @@ def course_player_view(request, course_id: int):
             "total_core_count": len(core_modules) if core_modules else len(modules),
             "progress_percent": progress_pct,
             "certificate": cert,
-            "flashcards": raw_cards,
-            "audio_overview": course.audio_overview_script or {},
+            "flashcards": localized_cards,
+            "audio_overview": localized_audio,
             "visual_gallery": curated_gallery,
             "pending_updates": pending_updates,
             "user_assignment": user_assignment,
@@ -2609,11 +2846,18 @@ def course_certificate_view(request, course_id: int):
         else 90
     )
 
+    active_lang = get_active_language_code(request.user, request)
+    c_meta = translate_course_metadata_cached(
+        course.title, course.description, course.domain, active_lang
+    )
+
     return render(
         request,
         "core/course_certificate.html",
         {
             "course": course,
+            "display_course_title": c_meta["title"],
+            "display_course_domain": c_meta["domain"],
             "workspace": course.workspace,
             "certificate": cert,
             "learner_name": learner_name,
@@ -2654,19 +2898,34 @@ def export_course_certificate_pdf(request, course_id: int):
         if cert.assessment_attempt
         else 90
     )
+    active_lang = get_active_language_code(request.user, request)
+    c_meta = translate_course_metadata_cached(
+        course.title, course.description, course.domain, active_lang
+    )
+    ui_strs = get_ui_strings(active_lang)
     summary = (
         f"Curriculum Completed: {stats['videos']} Video(s), {stats['transcripts']} Transcript(s), "
         f"{stats['sops']} Technical SOP(s), {stats['tud']} TUD Book & Certification Assessment"
     )
+    localized_summary = translate_plain_text_cached(summary, active_lang, kind="cert_summary")
+    cert_intro = translate_plain_text_cached("This certifies that", active_lang, kind="cert_intro")
+    cert_body = translate_plain_text_cached(
+        "has successfully completed all instructional video sessions, transcripts, Technical SOPs, TUD architecture guides, and passed the certification assessment for",
+        active_lang,
+        kind="cert_body",
+    )
     buf = generate_certificate_pdf(
         learner_name=learner_name,
-        course_title=course.title,
-        domain=course.domain,
+        course_title=c_meta["title"],
+        domain=c_meta["domain"],
         certificate_code=cert.certificate_code,
         score_percent=cert.score_percent,
         pass_percentage=pass_pct,
         issued_date_str=cert.issued_at.strftime("%B %d, %Y"),
-        modules_summary=summary,
+        modules_summary=localized_summary,
+        cert_heading=ui_strs.get("certificate_title", "Certificate of Completion"),
+        cert_intro=cert_intro,
+        cert_body=cert_body,
     )
     safe_title = re.sub(r"[^a-zA-Z0-9_-]", "_", course.workspace.name)
     return FileResponse(

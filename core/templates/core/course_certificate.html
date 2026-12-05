@@ -1,5 +1,5 @@
 {% extends "core/base.html" %}
-{% block title %}Completion Certificate — {{ course.title }} — LTSS.ai{% endblock %}
+{% block title %}{{ ui.certificate_title }} — {{ display_course_title|default:course.title }} — LTSS.ai{% endblock %}
 
 {% block content %}
 <div class="d-grid gap-3 gap-md-4">
@@ -17,7 +17,7 @@
       </button>
       <a href="/courses/{{ course.id }}/certificate/pdf/" class="btn btn-sm btn-glass-primary watch-full-btn d-inline-flex align-items-center gap-1.5">
         <i data-lucide="download" style="width: 14px; height: 14px;"></i>
-        <span>Download PDF Certificate</span>
+        <span>{{ ui.download_pdf_cert }}</span>
       </a>
     </div>
     {% endif %}
@@ -36,7 +36,7 @@
       </div>
 
       <h1 class="fw-bold mb-2" style="font-size: clamp(1.75rem, 3.2vw, 2.75rem); color: #0f172a; letter-spacing: -0.02em;">
-        Certificate of Completion
+        {{ ui.certificate_title }}
       </h1>
       <p class="mb-3" style="color: #475569; font-size: 0.95rem;">This proudly certifies that</p>
 
@@ -52,10 +52,10 @@
       <div class="mx-auto p-3 p-md-4 rounded-4 mb-4"
            style="max-width: 680px; background: rgba(79, 70, 229, 0.08); border: 1px solid rgba(79, 70, 229, 0.24);">
         <div class="fw-bold mb-1" style="font-size: clamp(1.1rem, 1.8vw, 1.45rem); color: #1e293b;">
-          {{ course.title }}
+          {{ display_course_title|default:course.title }}
         </div>
         <div class="fw-semibold" style="color: #4f46e5; font-size: 0.86rem;">
-          Domain: {{ course.domain }} &bull; Assessment Score: {{ certificate.score_percent|floatformat:1 }}% (Pass Requirement: {{ pass_percentage }}%)
+          Domain: {{ display_course_domain|default:course.domain }} &bull; Assessment Score: {{ certificate.score_percent|floatformat:1 }}% (Pass Requirement: {{ pass_percentage }}%)
         </div>
       </div>
 

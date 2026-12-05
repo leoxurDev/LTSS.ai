@@ -12,7 +12,7 @@
         </span>
         <div>
           <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
-            <span class="badge glass-pill px-2.5 py-0.5" style="color: var(--accent); font-size: 0.7rem;">LTSS Learning Academy</span>
+            <span class="badge glass-pill px-2.5 py-0.5" style="color: var(--accent); font-size: 0.7rem;">{{ ui.courses_hero_badge }}</span>
             {% if total_certificates > 0 %}
             <span class="badge glass-pill px-2.5 py-0.5 text-success" style="font-size: 0.7rem;">
               <i data-lucide="award" style="width: 11px; height: 11px;"></i>
@@ -25,9 +25,9 @@
             </span>
             {% endif %}
           </div>
-          <h1 class="fw-bold mb-1" style="font-size: var(--font-title); letter-spacing: -0.02em;">Structured Technical Courses</h1>
+          <h1 class="fw-bold mb-1" style="font-size: var(--font-title); letter-spacing: -0.02em;">{{ ui.courses_hero_title }}</h1>
           <p class="text-muted-adaptive mb-0 small">
-            Interactive video lessons &amp; bite clips, visual galleries, executive audio overviews, flip flashcards, SOPs, TUD books, and 90% certification exams.
+            {{ ui.courses_hero_sub }}
           </p>
         </div>
       </div>
@@ -70,13 +70,13 @@
           <input type="search" name="q" x-model="liveSearch" value="{{ query }}"
                  class="form-control glass-input"
                  style="padding-left: 2.35rem;"
-                 placeholder="Search courses by stack, domain, or title...">
+                 placeholder="{{ ui.search_placeholder }}">
         </div>
       </div>
 
       <div class="col-6 col-md-3">
         <select name="domain" onchange="this.form.submit()" class="form-select glass-input">
-          <option value="">All Domains</option>
+          <option value="">{{ ui.all_domains }}</option>
           {% for d in all_domains %}
           <option value="{{ d }}" {% if domain_filter == d %}selected{% endif %}>{{ d }}</option>
           {% endfor %}
@@ -85,15 +85,15 @@
 
       <div class="col-6 col-md-2">
         <select name="filter" onchange="this.form.submit()" class="form-select glass-input">
-          <option value="all" {% if status_filter == 'all' %}selected{% endif %}>All Statuses</option>
-          <option value="mandatory" {% if status_filter == 'mandatory' %}selected{% endif %}>Mandatory</option>
-          <option value="in_progress" {% if status_filter == 'in_progress' %}selected{% endif %}>In Progress</option>
-          <option value="certified" {% if status_filter == 'certified' %}selected{% endif %}>Certified</option>
+          <option value="all" {% if status_filter == 'all' %}selected{% endif %}>{{ ui.all_statuses }}</option>
+          <option value="mandatory" {% if status_filter == 'mandatory' %}selected{% endif %}>{{ ui.status_mandatory }}</option>
+          <option value="in_progress" {% if status_filter == 'in_progress' %}selected{% endif %}>{{ ui.status_in_progress }}</option>
+          <option value="certified" {% if status_filter == 'certified' %}selected{% endif %}>{{ ui.status_certified }}</option>
         </select>
       </div>
 
       <div class="col-12 col-md-2 d-flex gap-2">
-        <button type="submit" class="btn btn-glass-primary w-100">Search</button>
+        <button type="submit" class="btn btn-glass-primary w-100">{{ ui.search_btn }}</button>
         {% if query or domain_filter or status_filter != 'all' %}
         <a href="/courses/" class="btn btn-glass-ghost" title="Clear Filters">&times;</a>
         {% endif %}
@@ -106,7 +106,7 @@
   <div class="adaptive-grid-cards">
     {% for card in course_cards %}
     <article class="glass-panel glass-card-interactive p-0 overflow-hidden d-flex flex-column justify-content-between"
-             data-course-meta="{{ card.course.title|lower }} {{ card.course.domain|lower }} {{ card.course.description|lower }}"
+             data-course-meta="{{ card.course.title|lower }} {{ card.display_title|lower }} {{ card.course.domain|lower }} {{ card.display_domain|lower }} {{ card.display_description|lower }}"
              x-show="!liveSearch.trim() || $el.dataset.courseMeta.includes(liveSearch.trim().toLowerCase())">
       <div>
         <!-- Modern Cover Banner -->
@@ -114,22 +114,22 @@
              style="background: linear-gradient(135deg, #1e293b 0%, #3730a3 55%, #0284c7 100%);">
           <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
             <span class="badge px-2 py-1 fw-semibold" style="background: rgba(255,255,255,0.18); backdrop-filter: blur(8px); font-size: 0.68rem;">
-              {{ card.course.domain }}
+              {{ card.display_domain }}
             </span>
             <div class="d-flex align-items-center gap-1">
               {% if card.assignment and card.assignment.is_mandatory %}
               <span class="badge bg-warning text-dark px-2 py-1 fw-bold" style="font-size: 0.66rem;">
-                Mandatory &bull; Due {{ card.assignment.due_at|date:"M d" }}
+                {{ ui.status_mandatory }} &bull; Due {{ card.assignment.due_at|date:"M d" }}
               </span>
               {% endif %}
               {% if card.certificate %}
-              <span class="badge bg-success text-white px-2 py-1" style="font-size: 0.66rem;">Certified</span>
+              <span class="badge bg-success text-white px-2 py-1" style="font-size: 0.66rem;">{{ ui.status_certified }}</span>
               {% endif %}
             </div>
           </div>
           <h3 class="fw-bold mb-1 lh-sm" style="font-size: 1.08rem;">
             <a href="/courses/{{ card.course.id }}/" class="text-white text-decoration-none">
-              {{ card.course.title }}
+              {{ card.display_title }}
             </a>
           </h3>
           <div style="font-size: 0.74rem; opacity: 0.88;">
@@ -138,7 +138,7 @@
         </div>
 
         <div class="p-3 pb-2">
-          <p class="small text-muted-adaptive mb-3">{{ card.course.description|truncatechars:125 }}</p>
+          <p class="small text-muted-adaptive mb-3">{{ card.display_description|truncatechars:125 }}</p>
 
           <div class="d-flex flex-wrap gap-1 mb-3">
             <span class="badge glass-pill px-2 py-1" style="font-size: 0.68rem;">{{ card.stats.videos }} Video{{ card.stats.videos|pluralize }}</span>
@@ -175,7 +175,7 @@
 
       <div class="p-3 pt-2 d-flex flex-wrap align-items-center justify-content-between gap-2 border-top border-secondary border-opacity-10">
         <a href="/courses/{{ card.course.id }}/" class="btn btn-sm btn-glass-primary d-inline-flex align-items-center gap-1">
-          <span>{% if card.completed_steps > 0 and not card.certificate %}Continue{% elif card.certificate %}Open Course{% else %}Start Course{% endif %}</span>
+          <span>{% if card.completed_steps > 0 and not card.certificate %}{{ ui.continue_course }}{% else %}{{ ui.open_course }}{% endif %}</span>
           <i data-lucide="arrow-right" style="width: 14px; height: 14px;"></i>
         </a>
 
@@ -183,7 +183,7 @@
           {% if card.certificate %}
           <a href="/courses/{{ card.course.id }}/certificate/" class="btn btn-sm btn-glass-ghost text-success d-inline-flex align-items-center gap-1 px-2">
             <i data-lucide="award" style="width: 14px; height: 14px;"></i>
-            <span>Certificate</span>
+            <span>{{ ui.certificate }}</span>
           </a>
           {% endif %}
           {% if perms.can_assign_courses %}

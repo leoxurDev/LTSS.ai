@@ -16,6 +16,7 @@ from core.models import (
     Session,
     SystemSetting,
     TranscriptSegment,
+    TranslationCache,
     UserProfile,
     Workspace,
     WorkspaceChatMessage,
@@ -213,3 +214,10 @@ class CourseAssignmentAdmin(admin.ModelAdmin):
     list_display = ("id", "course", "assignee", "is_mandatory", "due_at", "completed_at", "assigned_by")
     list_filter = ("is_mandatory", "course")
     search_fields = ("course__title", "assignee__username", "assigned_by__username")
+
+
+@admin.register(TranslationCache)
+class TranslationCacheAdmin(admin.ModelAdmin):
+    list_display = ("id", "target_language", "content_kind", "content_hash", "updated_at")
+    list_filter = ("target_language", "content_kind")
+    search_fields = ("content_hash", "translated_text")

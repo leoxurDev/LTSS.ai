@@ -403,27 +403,68 @@ def markdown_to_docx(title: str, content_md: str, app_name: str, doc_type: str, 
     buffer.seek(0)
     return buffer
 
+def _find_unicode_ttf_path() -> Optional[str]:
+    candidates = [
+        os.environ.get("LTSS_PDF_UNICODE_FONT", "").strip(),
+        "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
+        "/Library/Fonts/Arial Unicode.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+    ]
+    for path in candidates:
+        if path and os.path.exists(path):
+            return path
+    return None
+
+
+def _needs_unicode_pdf(*texts: str) -> bool:
+    for txt in texts:
+        if txt and any(ord(ch) > 255 for ch in str(txt)):
+            return True
+    return False
+
+
 class LTSSPDF(FPDF):
-    def __init__(self, doc_title: str, app_name: str, doc_type: str, version: int):
+    def __init__(self, doc_title: str, app_name: str, doc_type: str, version: int, unicode_mode: bool = False):
         super().__init__(orientation="P", unit="mm", format="A4")
         self.doc_title = doc_title
         self.app_name = app_name
         self.doc_type = doc_type
         self.version = version
+        self.unicode_font = None
+        if unicode_mode:
+            ttf = _find_unicode_ttf_path()
+            if ttf:
+                try:
+                    for style in ("", "B", "I", "BI"):
+                        self.add_font("LTSSUni", style, ttf)
+                    self.unicode_font = "LTSSUni"
+                except Exception:
+                    self.unicode_font = None
         self.set_auto_page_break(auto=True, margin=15)
-        
+
+    def pdf_font(self, family: str, style: str = "", size: float = 10):
+        target_fam = self.unicode_font if self.unicode_font else family
+        self.set_font(target_fam, style, size)
+
+    def pdf_text(self, text: str) -> str:
+        if self.unicode_font:
+            return str(text or "")
+        return sanitize_pdf_text(str(text or ""))
+
     def header(self):
-        self.set_font("helvetica", "B", 8)
+        self.pdf_font("helvetica", "B", 8)
         self.set_text_color(99, 102, 241)
-        self.cell(0, 8, f"LTSS KNOWLEDGE SYSTEM | {self.app_name.upper()} | {self.doc_type} (v{self.version}.0)", border=0, align="L")
+        hdr = f"LTSS KNOWLEDGE SYSTEM | {self.app_name.upper()} | {self.doc_type} (v{self.version}.0)"
+        self.cell(0, 8, self.pdf_text(hdr), border=0, align="L")
         self.ln(6)
         self.set_draw_color(226, 232, 240)
         self.line(10, 16, 200, 16)
         self.ln(4)
-        
+
     def footer(self):
         self.set_y(-12)
-        self.set_font("helvetica", "", 8)
+        self.pdf_font("helvetica", "", 8)
         self.set_text_color(148, 163, 184)
         self.cell(0, 8, f"Page {self.page_no()}/{{nb}}", border=0, align="C")
 
@@ -444,21 +485,22 @@ def sanitize_pdf_text(text: str) -> str:
     return text.encode('latin-1', 'replace').decode('latin-1')
 
 def markdown_to_pdf(title: str, content_md: str, app_name: str, doc_type: str, version: int) -> io.BytesIO:
-    pdf = LTSSPDF(title, app_name, doc_type, version)
+    uni = _needs_unicode_pdf(title, content_md, app_name)
+    pdf = LTSSPDF(title, app_name, doc_type, version, unicode_mode=uni)
     pdf.alias_nb_pages()
     pdf.add_page()
     
     # Title
-    pdf.set_font("helvetica", "B", 18)
+    pdf.pdf_font("helvetica", "B", 18)
     pdf.set_text_color(30, 41, 59)
-    pdf.multi_cell(0, 9, sanitize_pdf_text(title), new_x='LMARGIN', new_y='NEXT')
+    pdf.multi_cell(0, 9, pdf.pdf_text(title), new_x='LMARGIN', new_y='NEXT')
     pdf.ln(2)
     
     # Metadata bar
-    pdf.set_font("helvetica", "", 9)
+    pdf.pdf_font("helvetica", "", 9)
     pdf.set_text_color(100, 116, 139)
     meta_str = f"Application: {app_name}  |  Type: {doc_type}  |  Version: v{version}.0  |  Exported: {datetime.datetime.now().strftime('%Y-%m-%d %H:%M')}"
-    pdf.cell(0, 6, sanitize_pdf_text(meta_str), new_x='LMARGIN', new_y='NEXT')
+    pdf.cell(0, 6, pdf.pdf_text(meta_str), new_x='LMARGIN', new_y='NEXT')
     pdf.ln(4)
     
     mermaid_blocks_raw = [
@@ -506,12 +548,12 @@ def markdown_to_pdf(title: str, content_md: str, app_name: str, doc_type: str, v
                             pdf.ln(3)
                             pdf.image(png_path, w=max_w)
                             pdf.ln(1)
-                            pdf.set_font("helvetica", "I", 8)
+                            pdf.pdf_font("helvetica", "I", 8)
                             pdf.set_text_color(100, 116, 139)
                             pdf.multi_cell(
                                 0,
                                 4,
-                                sanitize_pdf_text(_infer_mermaid_caption(code_text, last_heading)),
+                                pdf.pdf_text(_infer_mermaid_caption(code_text, last_heading)),
                                 align="C",
                                 new_x='LMARGIN',
                                 new_y='NEXT',
@@ -520,16 +562,16 @@ def markdown_to_pdf(title: str, content_md: str, app_name: str, doc_type: str, v
                         except Exception as me:
                             print(f"Error embedding chart png in pdf: {me}")
                     else:
-                        pdf.set_font("courier", "", 8)
+                        pdf.pdf_font("courier", "", 8)
                         pdf.set_text_color(51, 65, 85)
                         for cl in code_lines:
-                            pdf.multi_cell(0, 4.5, sanitize_pdf_text(cl) if cl else " ", new_x='LMARGIN', new_y='NEXT')
+                            pdf.multi_cell(0, 4.5, pdf.pdf_text(cl) if cl else " ", new_x='LMARGIN', new_y='NEXT')
                 else:
-                    pdf.set_font("courier", "", 8)
+                    pdf.pdf_font("courier", "", 8)
                     pdf.set_text_color(226, 232, 240)
                     pdf.set_fill_color(15, 23, 42)
                     for cl in code_lines:
-                        safe_cl = sanitize_pdf_text(cl)
+                        safe_cl = pdf.pdf_text(cl)
                         pdf.multi_cell(0, 4.5, f"  {safe_cl}" if safe_cl else " ", fill=True, new_x='LMARGIN', new_y='NEXT')
                     pdf.ln(2)
                 # Always restore clean light background & dark slate text after any code block
@@ -564,12 +606,13 @@ def markdown_to_pdf(title: str, content_md: str, app_name: str, doc_type: str, v
                 num_cols = max(len(r) for r in parsed_rows)
                 
                 pdf.ln(2)
-                pdf.set_font("helvetica", "", 8)
+                pdf.pdf_font("helvetica", "", 8)
                 pdf.set_fill_color(255, 255, 255)
                 pdf.set_text_color(30, 41, 59)
                 pdf.set_draw_color(203, 213, 225)
                 try:
                     headings_style = FontFace(
+                        family=pdf.unicode_font or "helvetica",
                         emphasis="B",
                         size_pt=8.5,
                         color=(30, 41, 59),
@@ -588,7 +631,7 @@ def markdown_to_pdf(title: str, content_md: str, app_name: str, doc_type: str, v
                             row = table.row()
                             for c_idx in range(num_cols):
                                 val = r_cells[c_idx] if c_idx < len(r_cells) else ""
-                                row.cell(sanitize_pdf_text(val))
+                                row.cell(pdf.pdf_text(val))
                 except Exception as te:
                     print(f"Table render error in PDF export: {te}")
                 pdf.set_fill_color(255, 255, 255)
@@ -613,62 +656,62 @@ def markdown_to_pdf(title: str, content_md: str, app_name: str, doc_type: str, v
         if line_text.startswith("# "):
             last_heading = line_text[2:]
             pdf.ln(3)
-            pdf.set_font("helvetica", "B", 14)
+            pdf.pdf_font("helvetica", "B", 14)
             pdf.set_text_color(30, 41, 59)
-            pdf.multi_cell(0, 7, sanitize_pdf_text(_clean_inline_markdown(line_text[2:])), new_x='LMARGIN', new_y='NEXT')
+            pdf.multi_cell(0, 7, pdf.pdf_text(_clean_inline_markdown(line_text[2:])), new_x='LMARGIN', new_y='NEXT')
             pdf.ln(1)
         # Heading 2
         elif line_text.startswith("## "):
             last_heading = line_text[3:]
             pdf.ln(2.5)
-            pdf.set_font("helvetica", "B", 12)
+            pdf.pdf_font("helvetica", "B", 12)
             pdf.set_text_color(71, 85, 105)
-            pdf.multi_cell(0, 6, sanitize_pdf_text(_clean_inline_markdown(line_text[3:])), new_x='LMARGIN', new_y='NEXT')
+            pdf.multi_cell(0, 6, pdf.pdf_text(_clean_inline_markdown(line_text[3:])), new_x='LMARGIN', new_y='NEXT')
             pdf.ln(1)
         # Heading 3
         elif line_text.startswith("### "):
             last_heading = line_text[4:]
             pdf.ln(2)
-            pdf.set_font("helvetica", "B", 10)
+            pdf.pdf_font("helvetica", "B", 10)
             pdf.set_text_color(99, 102, 241)
-            pdf.multi_cell(0, 5, sanitize_pdf_text(_clean_inline_markdown(line_text[4:])), new_x='LMARGIN', new_y='NEXT')
+            pdf.multi_cell(0, 5, pdf.pdf_text(_clean_inline_markdown(line_text[4:])), new_x='LMARGIN', new_y='NEXT')
             pdf.ln(1)
         # Heading 4
         elif line_text.startswith("#### "):
             last_heading = line_text[5:]
             pdf.ln(1.5)
-            pdf.set_font("helvetica", "B", 9.5)
+            pdf.pdf_font("helvetica", "B", 9.5)
             pdf.set_text_color(51, 65, 85)
-            pdf.multi_cell(0, 4.5, sanitize_pdf_text(_clean_inline_markdown(line_text[5:])), new_x='LMARGIN', new_y='NEXT')
+            pdf.multi_cell(0, 4.5, pdf.pdf_text(_clean_inline_markdown(line_text[5:])), new_x='LMARGIN', new_y='NEXT')
             pdf.ln(0.5)
         # Blockquote / Callout
         elif line_text.startswith(">"):
             q_text = _clean_inline_markdown(re.sub(r'^(>\s*)+', '', line_text))
             if q_text:
-                pdf.set_font("helvetica", "I", 9)
+                pdf.pdf_font("helvetica", "I", 9)
                 pdf.set_text_color(71, 85, 105)
-                pdf.multi_cell(0, 4.5, f"   | {sanitize_pdf_text(q_text)}", new_x='LMARGIN', new_y='NEXT')
+                pdf.multi_cell(0, 4.5, f"   | {pdf.pdf_text(q_text)}", new_x='LMARGIN', new_y='NEXT')
         # Bullet
         elif line_text.startswith("- ") or line_text.startswith("* "):
             b_text = _clean_inline_markdown(line_text[2:])
             if b_text:
-                pdf.set_font("helvetica", "", 9)
+                pdf.pdf_font("helvetica", "", 9)
                 pdf.set_text_color(51, 65, 85)
-                pdf.multi_cell(0, 4.5, f"  *  {sanitize_pdf_text(b_text)}", new_x='LMARGIN', new_y='NEXT')
+                pdf.multi_cell(0, 4.5, f"  *  {pdf.pdf_text(b_text)}", new_x='LMARGIN', new_y='NEXT')
         # Numbered list
         elif re.match(r'^\d+\.\s', line_text):
             n_text = _clean_inline_markdown(line_text)
             if n_text:
-                pdf.set_font("helvetica", "", 9)
+                pdf.pdf_font("helvetica", "", 9)
                 pdf.set_text_color(51, 65, 85)
-                pdf.multi_cell(0, 4.5, f"   {sanitize_pdf_text(n_text)}", new_x='LMARGIN', new_y='NEXT')
+                pdf.multi_cell(0, 4.5, f"   {pdf.pdf_text(n_text)}", new_x='LMARGIN', new_y='NEXT')
         elif not line_text:
             if not inline_imgs:
                 pdf.ln(1.5)
         else:
-            pdf.set_font("helvetica", "", 9.5)
+            pdf.pdf_font("helvetica", "", 9.5)
             pdf.set_text_color(51, 65, 85)
-            pdf.multi_cell(0, 5, sanitize_pdf_text(_clean_inline_markdown(line_text)), new_x='LMARGIN', new_y='NEXT')
+            pdf.multi_cell(0, 5, pdf.pdf_text(_clean_inline_markdown(line_text)), new_x='LMARGIN', new_y='NEXT')
 
         for alt_text, img_url in inline_imgs:
             _add_pdf_image(pdf, alt_text, img_url)
@@ -690,9 +733,29 @@ def generate_certificate_pdf(
     pass_percentage: int,
     issued_date_str: str,
     modules_summary: str = "",
+    cert_heading: str = "Certificate of Completion",
+    cert_intro: str = "This certifies that",
+    cert_body: str = "has successfully completed all instructional video sessions, transcripts, Technical SOPs, TUD architecture guides, and passed the certification assessment for",
 ) -> io.BytesIO:
     """Render an executive A4 landscape completion certificate PDF for verified LTSS course graduates."""
     pdf = FPDF(orientation="L", unit="mm", format="A4")
+    uni_font = None
+    if _needs_unicode_pdf(learner_name, course_title, domain, modules_summary, cert_heading, cert_intro, cert_body):
+        ttf = _find_unicode_ttf_path()
+        if ttf:
+            try:
+                for st in ("", "B", "I", "BI"):
+                    pdf.add_font("LTSSUni", st, ttf)
+                uni_font = "LTSSUni"
+            except Exception:
+                uni_font = None
+
+    def _cf(style: str = "", size: float = 10):
+        pdf.set_font(uni_font or "helvetica", style, size)
+
+    def _ct(val: str) -> str:
+        return str(val or "") if uni_font else sanitize_pdf_text(str(val or ""))
+
     pdf.set_auto_page_break(auto=False)
     pdf.add_page()
 
@@ -710,12 +773,12 @@ def generate_certificate_pdf(
 
     # Top verification pill
     pdf.set_xy(14, 24)
-    pdf.set_font("helvetica", "B", 10)
+    _cf("B", 10)
     pdf.set_text_color(79, 70, 229)
     pdf.cell(
         269,
         7,
-        sanitize_pdf_text("LTSS.AI  |  TECHNICAL KNOWLEDGE & CERTIFICATION ACADEMY"),
+        _ct("LTSS.AI  |  TECHNICAL KNOWLEDGE & CERTIFICATION ACADEMY"),
         align="C",
         new_x="LMARGIN",
         new_y="NEXT",
@@ -723,17 +786,17 @@ def generate_certificate_pdf(
 
     # Certificate headline
     pdf.set_xy(14, 36)
-    pdf.set_font("helvetica", "B", 28)
+    _cf("B", 26)
     pdf.set_text_color(15, 23, 42)
-    pdf.cell(269, 14, "Certificate of Completion", align="C", new_x="LMARGIN", new_y="NEXT")
+    pdf.cell(269, 14, _ct(cert_heading), align="C", new_x="LMARGIN", new_y="NEXT")
 
     pdf.set_xy(24, 53)
-    pdf.set_font("helvetica", "", 11.5)
+    _cf("", 11.5)
     pdf.set_text_color(71, 85, 105)
     pdf.cell(
         249,
         7,
-        sanitize_pdf_text("This certifies that"),
+        _ct(cert_intro),
         align="C",
         new_x="LMARGIN",
         new_y="NEXT",
@@ -741,12 +804,12 @@ def generate_certificate_pdf(
 
     # Recipient Name
     pdf.set_xy(24, 65)
-    pdf.set_font("helvetica", "B", 24)
+    _cf("B", 24)
     pdf.set_text_color(30, 58, 138)
     pdf.cell(
         249,
         13,
-        sanitize_pdf_text(learner_name or "Verified Learner"),
+        _ct(learner_name or "Verified Learner"),
         align="C",
         new_x="LMARGIN",
         new_y="NEXT",
@@ -758,14 +821,12 @@ def generate_certificate_pdf(
     pdf.line(74, 81, 223, 81)
 
     pdf.set_xy(24, 88)
-    pdf.set_font("helvetica", "", 11.5)
+    _cf("", 11)
     pdf.set_text_color(71, 85, 105)
     pdf.cell(
         249,
         7,
-        sanitize_pdf_text(
-            "has successfully completed all instructional video sessions, transcripts, Technical SOPs, TUD architecture guides, and passed the certification assessment for"
-        )[:98],
+        _ct(cert_body)[:105],
         align="C",
         new_x="LMARGIN",
         new_y="NEXT",
@@ -777,21 +838,21 @@ def generate_certificate_pdf(
     pdf.rect(34, 100, 229, 30, "DF")
 
     pdf.set_xy(38, 104)
-    pdf.set_font("helvetica", "B", 16)
+    _cf("B", 16)
     pdf.set_text_color(30, 41, 59)
-    pdf.cell(221, 9, sanitize_pdf_text(course_title), align="C", new_x="LMARGIN", new_y="NEXT")
+    pdf.cell(221, 9, _ct(course_title), align="C", new_x="LMARGIN", new_y="NEXT")
 
     pdf.set_xy(38, 115)
-    pdf.set_font("helvetica", "", 10.5)
+    _cf("", 10.5)
     pdf.set_text_color(79, 70, 229)
     subline = f"Domain: {domain or 'Enterprise Systems'}   |   Score: {score_percent:.1f}% (Pass Threshold: {pass_percentage}%)"
-    pdf.cell(221, 7, sanitize_pdf_text(subline), align="C", new_x="LMARGIN", new_y="NEXT")
+    pdf.cell(221, 7, _ct(subline), align="C", new_x="LMARGIN", new_y="NEXT")
 
     if modules_summary:
         pdf.set_xy(30, 136)
-        pdf.set_font("helvetica", "I", 9.5)
+        _cf("I", 9.5)
         pdf.set_text_color(100, 116, 139)
-        pdf.cell(237, 6, sanitize_pdf_text(modules_summary), align="C", new_x="LMARGIN", new_y="NEXT")
+        pdf.cell(237, 6, _ct(modules_summary), align="C", new_x="LMARGIN", new_y="NEXT")
 
     # Footer metadata: Date left, Seal center, Credential ID right
     pdf.set_draw_color(148, 163, 184)
@@ -799,11 +860,11 @@ def generate_certificate_pdf(
     pdf.line(195, 168, 261, 168)
 
     pdf.set_xy(36, 170)
-    pdf.set_font("helvetica", "B", 9.5)
+    _cf("B", 9.5)
     pdf.set_text_color(30, 41, 59)
-    pdf.cell(66, 5, sanitize_pdf_text(issued_date_str), align="C")
+    pdf.cell(66, 5, _ct(issued_date_str), align="C")
     pdf.set_xy(36, 176)
-    pdf.set_font("helvetica", "", 8.5)
+    _cf("", 8.5)
     pdf.set_text_color(100, 116, 139)
     pdf.cell(66, 5, "DATE OF ISSUE", align="C")
 
@@ -811,19 +872,19 @@ def generate_certificate_pdf(
     pdf.set_fill_color(55, 48, 163)
     pdf.ellipse(134, 152, 29, 29, "F")
     pdf.set_xy(134, 161)
-    pdf.set_font("helvetica", "B", 8.5)
+    _cf("B", 8.5)
     pdf.set_text_color(255, 255, 255)
     pdf.cell(29, 5, "VERIFIED", align="C")
     pdf.set_xy(134, 167)
-    pdf.set_font("helvetica", "", 7)
+    _cf("", 7)
     pdf.cell(29, 4, f"{score_percent:.0f}% PASS", align="C")
 
     pdf.set_xy(195, 170)
-    pdf.set_font("helvetica", "B", 9.5)
+    _cf("B", 9.5)
     pdf.set_text_color(30, 41, 59)
-    pdf.cell(66, 5, sanitize_pdf_text(certificate_code), align="C")
+    pdf.cell(66, 5, _ct(certificate_code), align="C")
     pdf.set_xy(195, 176)
-    pdf.set_font("helvetica", "", 8.5)
+    _cf("", 8.5)
     pdf.set_text_color(100, 116, 139)
     pdf.cell(66, 5, "VERIFICATION ID", align="C")
 

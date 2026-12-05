@@ -319,7 +319,7 @@
 
       <!-- Same Document Visual View & In-Place Rich Editor -->
       <div x-show="!rawTudMode">
-        <textarea id="tudRawMarkdown" class="d-none">{{ tud_doc.content }}</textarea>
+        <textarea id="tudRawMarkdown" class="d-none">{{ display_tud_content|default:tud_doc.content }}</textarea>
         <div id="tudRenderedCanvas" class="markdown-body rich-editor-surface" :contenteditable="editingTud ? 'true' : 'false'"></div>
       </div>
 

@@ -22,6 +22,7 @@ class UserProfile(models.Model):
     )
     role = models.CharField(max_length=24, choices=ROLE_CHOICES, default="readonly")
     job_title = models.CharField(max_length=120, blank=True, default="")
+    preferred_language = models.CharField(max_length=16, default="en")
     created_at = models.DateTimeField(auto_now_add=True)
 
     def __str__(self):
@@ -523,3 +524,21 @@ class CourseAssignment(models.Model):
     def __str__(self):
         tag = "Mandatory" if self.is_mandatory else "Assigned"
         return f"{tag}: {self.course.title} -> {self.assignee.username}"
+
+
+class TranslationCache(models.Model):
+    """Persistent DB cache for localized transcripts, SOPs, TUDs, assessments, and course assets."""
+
+    content_hash = models.CharField(max_length=64, db_index=True)
+    target_language = models.CharField(max_length=16, db_index=True)
+    content_kind = models.CharField(max_length=40, default="markdown")
+    translated_text = models.TextField()
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        unique_together = ("content_hash", "target_language")
+        ordering = ["-updated_at"]
+
+    def __str__(self):
+        return f"[{self.target_language}] {self.content_kind} ({self.content_hash[:10]})"

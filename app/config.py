@@ -19,6 +19,7 @@ DEFAULT_SETTINGS = {
     "smtp_from_name": "LTSS Knowledge Base",
     "smtp_use_tls": "true",
     "base_url": "http://localhost:8000",
+    "default_language": "en",
 }
 
 

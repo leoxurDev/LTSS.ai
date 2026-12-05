@@ -406,6 +406,7 @@ def build_and_freeze_course_snapshot(
     course: Course,
     updated_by=None,
     use_ai_study_assets: bool = True,
+    target_language: Optional[str] = None,
 ) -> Course:
     """Capture a unified, modern Coursera-style Course snapshot (Lessons uniting Video+SOP+Transcript + TUD + Study Studio)."""
     workspace = course.workspace
@@ -431,6 +432,7 @@ def build_and_freeze_course_snapshot(
                 course_title=course.title,
                 domain=course.domain,
                 knowledge_context=kb_text,
+                target_language=target_language,
             )
             flashcards = study_assets.get("flashcards") or []
             audio_overview = study_assets.get("audio_overview") or {}

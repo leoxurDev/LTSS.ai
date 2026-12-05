@@ -137,9 +137,28 @@
           {{ primary_media.get_compression_method_display }}
         </span>
       </div>
-      <video controls preload="metadata" class="w-100 rounded-3 bg-black" style="max-height: 460px;">
+      <video id="sessionMainVideo" controls preload="metadata" crossorigin="anonymous" class="w-100 rounded-3 bg-black" style="max-height: 460px;">
         <source src="/media/db/{{ primary_media.id }}/" type="{{ primary_media.mime_type }}">
+        <track kind="subtitles"
+               src="/sessions/{{ session.id }}/subtitles.vtt?lang={{ active_lang }}"
+               srclang="{{ active_lang }}"
+               label="{{ active_lang_meta.native_name }}"
+               default>
       </video>
+      <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mt-2 pt-2 border-top border-secondary border-opacity-10">
+        <span class="small text-muted-adaptive">
+          {{ ui.subtitles_hint }} <strong style="color: var(--accent);">{{ active_lang_meta.native_name }}</strong>
+        </span>
+        <button type="button" id="sessionVideoDubBtn"
+                data-idle-label="{{ ui.dub_enable }}"
+                data-active-label="{{ ui.dub_playing }}"
+                class="btn btn-sm btn-glass-ghost d-inline-flex align-items-center gap-1.5 py-1 px-2.5">
+          <i data-lucide="volume-2" style="width: 14px; height: 14px;"></i>
+          <span class="dub-btn-label">{{ ui.dub_enable }}</span>
+        </button>
+      </div>
+      <div id="sessionVideoLiveCaption" class="d-none mt-2 px-3 py-2 rounded-3 small fw-medium text-center"
+           style="background: var(--glass-bg-subtle); border: 1px solid var(--glass-border);"></div>
     </section>
     {% endif %}
 
@@ -211,7 +230,7 @@
         {% endif %}
 
         <div x-show="!rawTranscriptMode">
-          <textarea id="transcriptRaw" class="d-none">{{ transcript_doc.content }}</textarea>
+          <textarea id="transcriptRaw" class="d-none">{{ display_transcript_content|default:transcript_doc.content }}</textarea>
           <div id="transcriptRendered" class="markdown-body rich-editor-surface" :contenteditable="editTranscript ? 'true' : 'false'"></div>
         </div>
 
@@ -299,7 +318,7 @@
         {% endif %}
 
         <div x-show="!rawSopMode">
-          <textarea id="sopRaw" class="d-none">{{ sop_doc.content }}</textarea>
+          <textarea id="sopRaw" class="d-none">{{ display_sop_content|default:sop_doc.content }}</textarea>
           <div id="sopRendered" class="markdown-body rich-editor-surface" :contenteditable="editSop ? 'true' : 'false'"></div>
         </div>
 
@@ -640,6 +659,18 @@
 
   {% if session.status == 'processing' or session.status == 'uploading' %}
   pollSessionProgress({{ session.id }});
+  {% endif %}
+  {% if primary_media %}
+  document.addEventListener('DOMContentLoaded', () => {
+    if (window.initLtssVideoDubPlayer) {
+      window.initLtssVideoDubPlayer(
+        'sessionMainVideo',
+        '/sessions/{{ session.id }}/dub-script/?lang={{ active_lang|escapejs }}',
+        'sessionVideoDubBtn',
+        'sessionVideoLiveCaption'
+      );
+    }
+  });
   {% endif %}
 </script>
 {% endblock %}

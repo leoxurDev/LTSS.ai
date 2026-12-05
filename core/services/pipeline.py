@@ -129,8 +129,12 @@ def _download_remote_into_db(sess: Session) -> Optional[str]:
             pass
 
 
-def execute_ai_pipeline(session_id: int):
+def execute_ai_pipeline(session_id: int, target_language: Optional[str] = None):
     """Run frame compression into DB, Gemini transcription, and transcript generation."""
+    from typing import Optional as _Opt
+    from app.config import get_setting
+
+    eff_lang = (target_language or get_setting("default_language", "en") or "en").strip() or "en"
     sess = Session.objects.select_related("workspace").filter(id=session_id).first()
     if not sess:
         return
@@ -215,6 +219,7 @@ def execute_ai_pipeline(session_id: int):
                 sme_name=sess.sme_name or "SME",
                 session_name=sess.name,
                 duration_seconds=dur_sec,
+                target_language=eff_lang,
             )
 
         if not Session.objects.filter(id=session_id).exists():
@@ -330,6 +335,7 @@ def execute_ai_pipeline(session_id: int):
                 duration=sess.duration,
                 raw_transcript_md=base_trans_content,
                 frames=frames,
+                target_language=eff_lang,
             )
         except Exception as ref_err:
             print(f"[Transcript Refinement Fallback] {ref_err}")
@@ -350,6 +356,13 @@ def execute_ai_pipeline(session_id: int):
             trans_doc.content = trans_content
             trans_doc.version += 1
             trans_doc.save(update_fields=["content", "version", "updated_at"])
+
+        try:
+            from core.services.i18n_service import seed_markdown_translation
+
+            seed_markdown_translation(trans_content, eff_lang, kind="transcript")
+        except Exception:
+            pass
 
         Session.objects.filter(id=session_id).update(
             status="transcribed", error_message=""

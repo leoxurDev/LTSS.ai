@@ -1,6 +1,6 @@
 {% load static %}
 <!DOCTYPE html>
-<html lang="en" data-theme="light">
+<html lang="{{ active_lang|default:'en' }}" dir="{% if active_lang_meta.rtl %}rtl{% else %}ltr{% endif %}" data-theme="light">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
@@ -21,6 +21,9 @@
     (function() {
       const savedTheme = localStorage.getItem('ltss_glass_theme') || 'light';
       document.documentElement.setAttribute('data-theme', savedTheme);
+      window.LTSS_LANG_CODE = "{{ active_lang|default:'en'|escapejs }}";
+      window.LTSS_LANG_BCP47 = "{{ active_lang_meta.bcp47|default:'en-US'|escapejs }}";
+      window.LTSS_LANG_NATIVE = "{{ active_lang_meta.native_name|default:'English'|escapejs }}";
     })();
   </script>
   {% block extra_head %}{% endblock %}
@@ -38,50 +41,75 @@
         {% if request.user.is_authenticated and perms.is_learner %}
         <span class="badge glass-pill px-2 py-0.5 text-muted-adaptive d-none d-sm-inline-flex align-items-center gap-1" style="font-size: 0.7rem;">
           <i data-lucide="graduation-cap" style="width: 12px; height: 12px;"></i>
-          Learning Academy
+          {{ ui.academy_badge }}
         </span>
         {% endif %}
       </div>
 
-      {% if request.user.is_authenticated %}
-      <div class="d-flex align-items-center d-md-none">
-        <button class="navbar-toggler border-0 glass-pill p-1 px-2" type="button" data-bs-toggle="collapse" data-bs-target="#ltssTopNav" aria-label="Menu">
+      <div class="d-flex align-items-center gap-1.5 order-md-2 ms-auto ms-md-0">
+        <!-- Global Instant Language Switcher (Available to EVERY user: Admin -> Learner) -->
+        <form method="post" action="/preferences/language/" class="d-inline-flex align-items-center m-0">
+          {% csrf_token %}
+          <input type="hidden" name="next" value="{{ request.get_full_path }}">
+          <div class="input-group input-group-sm glass-pill px-2 py-0.5 d-inline-flex align-items-center gap-1">
+            <i data-lucide="globe" style="width: 13px; height: 13px; color: var(--accent);"></i>
+            <select name="language" aria-label="Language" onchange="this.form.submit()"
+                    class="form-select form-select-sm border-0 bg-transparent p-0 pe-3 fw-semibold"
+                    style="font-size: 0.75rem; color: var(--text-primary); box-shadow: none; width: auto; max-width: 125px; cursor: pointer;">
+              {% for lang in supported_languages %}
+              <option value="{{ lang.code }}" {% if lang.code == active_lang %}selected{% endif %} style="color: #0f172a; background: #ffffff;">
+                {{ lang.native_name }} ({{ lang.code }})
+              </option>
+              {% endfor %}
+            </select>
+          </div>
+        </form>
+
+        {% if request.user.is_authenticated %}
+        <button class="navbar-toggler border-0 glass-pill p-1 px-2 d-md-none" type="button" data-bs-toggle="collapse" data-bs-target="#ltssTopNav" aria-label="Menu">
           <i data-lucide="menu" style="width: 16px; height: 16px;"></i>
         </button>
+        {% endif %}
       </div>
 
-      <div class="collapse navbar-collapse flex-grow-0" id="ltssTopNav">
+      {% if request.user.is_authenticated %}
+      <div class="collapse navbar-collapse flex-grow-0 order-md-1" id="ltssTopNav">
         <div class="d-flex flex-column flex-md-row align-items-stretch align-items-md-center gap-2 pt-2 pt-md-0">
           {% if not perms.is_learner %}
           <a href="/" class="btn btn-sm btn-glass-ghost d-inline-flex align-items-center gap-2">
             <i data-lucide="layout-grid" style="width: 14px; height: 14px;"></i>
-            <span>Workspaces</span>
+            <span>{{ ui.nav_workspaces }}</span>
           </a>
           {% endif %}
 
           <a href="/courses/" class="btn btn-sm btn-glass-ghost d-inline-flex align-items-center gap-2">
             <i data-lucide="graduation-cap" style="width: 14px; height: 14px;"></i>
-            <span>{% if perms.is_learner %}My Courses{% else %}Courses{% endif %}</span>
+            <span>{% if perms.is_learner %}{{ ui.nav_my_courses }}{% else %}{{ ui.nav_courses }}{% endif %}</span>
           </a>
 
           {% if perms.can_track_courses %}
           <a href="/courses/tracking/" class="btn btn-sm btn-glass-ghost d-inline-flex align-items-center gap-2">
             <i data-lucide="clipboard-check" style="width: 14px; height: 14px;"></i>
-            <span>Mandatory Tracking</span>
+            <span>{{ ui.nav_tracking }}</span>
           </a>
           {% endif %}
+
+          <a href="/preferences/" class="btn btn-sm btn-glass-ghost d-inline-flex align-items-center gap-2" title="{{ ui.nav_preferences }}">
+            <i data-lucide="languages" style="width: 14px; height: 14px;"></i>
+            <span class="d-md-none d-xl-inline">{{ ui.nav_preferences }}</span>
+          </a>
 
           {% if perms.can_manage_settings %}
           <a href="/settings/" class="btn btn-sm btn-glass-ghost d-inline-flex align-items-center gap-2">
             <i data-lucide="sliders-horizontal" style="width: 14px; height: 14px;"></i>
-            <span>Settings &amp; Roles</span>
+            <span>{{ ui.nav_settings }}</span>
           </a>
           {% endif %}
 
           {% if perms.can_access_django_admin %}
           <a href="/admin/" class="btn btn-sm btn-glass-ghost d-inline-flex align-items-center gap-2">
             <i data-lucide="shield-check" style="width: 14px; height: 14px;"></i>
-            <span>Django Admin</span>
+            <span>{{ ui.nav_admin }}</span>
           </a>
           {% endif %}
 
@@ -724,6 +752,107 @@
         if (e.persisted) window.resetLtssStatusHud();
       });
     })();
+
+    // Shared Localized Video Voice-Dub & Live Caption Engine (Video + Translated Speech)
+    window.pickVoiceForBcp47 = function(bcp47) {
+      if (!window.speechSynthesis || !window.speechSynthesis.getVoices) return null;
+      const voices = window.speechSynthesis.getVoices() || [];
+      const exact = voices.find(v => (v.lang || '').toLowerCase() === (bcp47 || '').toLowerCase());
+      if (exact) return exact;
+      const prefix = (bcp47 || 'en').split('-')[0].toLowerCase();
+      return voices.find(v => (v.lang || '').toLowerCase().startsWith(prefix)) || null;
+    };
+
+    window.initLtssVideoDubPlayer = function(videoElId, dubScriptUrl, toggleBtnId, captionElId) {
+      const vid = document.getElementById(videoElId);
+      const btn = document.getElementById(toggleBtnId);
+      const capEl = document.getElementById(captionElId);
+      if (!vid || !btn) return;
+
+      let dubEnabled = false;
+      let cues = null;
+      let bcp47 = window.LTSS_LANG_BCP47 || 'en-US';
+      let lastCueIdx = -1;
+
+      async function ensureScript() {
+        if (cues !== null) return cues;
+        try {
+          const res = await fetch(dubScriptUrl, { credentials: 'same-origin' });
+          const data = await res.json();
+          cues = data.cues || [];
+          if (data.bcp47) bcp47 = data.bcp47;
+        } catch (e) {
+          cues = [];
+        }
+        return cues;
+      }
+
+      function speakCue(cue) {
+        if (capEl && cue) {
+          capEl.textContent = `[${cue.timestamp}] ${cue.speaker}: ${cue.text}`;
+          capEl.classList.remove('d-none');
+        }
+        if (!dubEnabled || !cue || !window.speechSynthesis || typeof SpeechSynthesisUtterance === 'undefined') return;
+        window.speechSynthesis.cancel();
+        const utter = new SpeechSynthesisUtterance(cue.text);
+        utter.lang = bcp47;
+        const matchedVoice = window.pickVoiceForBcp47(bcp47);
+        if (matchedVoice) utter.voice = matchedVoice;
+        utter.rate = Math.max(0.85, Math.min(1.35, vid.playbackRate || 1.0));
+        window.speechSynthesis.speak(utter);
+      }
+
+      function syncToTime() {
+        if (!cues || !cues.length) return;
+        const t = vid.currentTime || 0;
+        const idx = cues.findIndex(c => t >= c.start && t <= c.end);
+        if (idx >= 0 && idx !== lastCueIdx) {
+          lastCueIdx = idx;
+          speakCue(cues[idx]);
+        }
+      }
+
+      btn.addEventListener('click', async () => {
+        dubEnabled = !dubEnabled;
+        if (dubEnabled) {
+          await ensureScript();
+          vid.muted = true;
+          btn.classList.remove('btn-glass-ghost');
+          btn.classList.add('btn-glass-primary');
+          const lbl = btn.querySelector('.dub-btn-label');
+          if (lbl) lbl.textContent = btn.dataset.activeLabel || 'Language Dub Active';
+          lastCueIdx = -1;
+          syncToTime();
+          if (vid.paused && vid.play) vid.play().catch(() => {});
+        } else {
+          vid.muted = false;
+          if (window.speechSynthesis) window.speechSynthesis.cancel();
+          btn.classList.remove('btn-glass-primary');
+          btn.classList.add('btn-glass-ghost');
+          const lbl = btn.querySelector('.dub-btn-label');
+          if (lbl) lbl.textContent = btn.dataset.idleLabel || 'Hear in Chosen Language';
+        }
+      });
+
+      vid.addEventListener('timeupdate', async () => {
+        if (!dubEnabled && vid.textTracks && vid.textTracks.length) {
+          return;
+        }
+        if (dubEnabled) {
+          await ensureScript();
+          syncToTime();
+        }
+      });
+      vid.addEventListener('pause', () => {
+        if (window.speechSynthesis) window.speechSynthesis.cancel();
+      });
+      vid.addEventListener('seeked', () => {
+        if (dubEnabled) {
+          lastCueIdx = -1;
+          syncToTime();
+        }
+      });
+    };
   </script>
   {% block extra_scripts %}{% endblock %}
 </body>

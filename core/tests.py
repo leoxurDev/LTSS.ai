@@ -888,3 +888,184 @@ class LTSSDjangoPlatformTests(TestCase):
         trk_done = mgr_client.get("/courses/tracking/?status=completed")
         self.assertContains(trk_done, "Completed")
         self.assertContains(trk_done, "Kabir Dev")
+
+    def test_multilanguage_preferences_translation_dubbing_and_unicode_pdf(self):
+        import json
+        from core.models import CompressedMedia, TranscriptSegment, TranslationCache
+        from core.services.course_builder import build_and_freeze_course_snapshot
+        from core.services.i18n_service import (
+            _hash_payload,
+            normalize_language_code,
+            translate_markdown_cached,
+        )
+        from app.services.export_service import generate_certificate_pdf, markdown_to_pdf
+
+        admin = User.objects.create_superuser("lang_admin", "la@test.com", "AdminPass123!")
+        UserProfile.objects.update_or_create(user=admin, defaults={"role": "admin"})
+        learner = User.objects.create_user("lang_learner", "ll@test.com", "LearnerPass123!", first_name="Mei Lin")
+        UserProfile.objects.update_or_create(user=learner, defaults={"role": "learner"})
+
+        a_client = Client()
+        a_client.login(username="lang_admin", password="AdminPass123!")
+        l_client = Client()
+        l_client.login(username="lang_learner", password="LearnerPass123!")
+
+        # 1. All users (including Learner) can access /preferences/ and switch language; Admin keeps /settings/ RBAC
+        self.assertEqual(l_client.get("/preferences/").status_code, 200)
+        self.assertEqual(l_client.get("/settings/").status_code, 403)
+        self.assertEqual(
+            l_client.post("/preferences/language/", {"language": "es", "next": "/courses/"}).status_code,
+            302,
+        )
+        learner.profile.refresh_from_db()
+        self.assertEqual(learner.profile.preferred_language, "es")
+        self.assertEqual(normalize_language_code("ES-es"), "es")
+
+        # UI strings change for learner now set to Spanish
+        cat_es = l_client.get("/courses/")
+        self.assertEqual(cat_es.status_code, 200)
+        self.assertContains(cat_es, "Cursos Técnicos Estructurados")
+
+        # Admin configures platform default language to French while keeping personal language German
+        a_resp = a_client.post(
+            "/settings/",
+            {"default_language": "fr", "preferred_language": "de"},
+        )
+        self.assertEqual(a_resp.status_code, 302)
+        admin.profile.refresh_from_db()
+        self.assertEqual(admin.profile.preferred_language, "de")
+
+        # 2. Seed TranslationCache entries & verify translated SOP/Transcript/Assessment/Course/Subtitles/Dubbing
+        ws = Workspace.objects.create(name="Kube Ops", description="Cluster ops", domain="Cloud", created_by=admin)
+        sess = Session.objects.create(workspace=ws, name="Pod Debugging", status="transcribed", duration="01:20")
+        CompressedMedia.objects.create(
+            session=sess,
+            asset_kind="video",
+            filename="pod.mp4",
+            mime_type="video/mp4",
+            compression_method="zlib",
+            data_blob=b"dummy",
+            original_size_bytes=5,
+            compressed_size_bytes=5,
+        )
+        sop_md = "# SOP Pod Debug\nCheck failing containers."
+        trans_md = "# Transcript\nInspect pod logs."
+        Document.objects.create(workspace=ws, session=sess, doc_type="SOP", title="SOP Pod", content=sop_md, version=1)
+        Document.objects.create(workspace=ws, session=sess, doc_type="TRANSCRIPT", title="Trans Pod", content=trans_md, version=1)
+        TranscriptSegment.objects.create(
+            session=sess, timestamp_seconds=0.0, timestamp_formatted="00:00", speaker="SME", text="Welcome to pod debugging."
+        )
+        TranscriptSegment.objects.create(
+            session=sess, timestamp_seconds=12.0, timestamp_formatted="00:12", speaker="SME", text="Run kubectl logs to inspect failures."
+        )
+
+        # Cache Spanish SOP + Transcript + Segments + Course Assets + Assessment
+        TranslationCache.objects.create(
+            content_hash=_hash_payload(sop_md, prefix="md:sop"),
+            target_language="es",
+            content_kind="sop",
+            translated_text="# SOP Depuración de Pods\nVerifique los contenedores con fallo.",
+        )
+        TranslationCache.objects.create(
+            content_hash=_hash_payload(trans_md, prefix="md:transcript"),
+            target_language="es",
+            content_kind="transcript",
+            translated_text="# Transcripción Maestra\nInspeccione los registros del pod.",
+        )
+        seg_payload = json.dumps(
+            ["Welcome to pod debugging.", "Run kubectl logs to inspect failures."],
+            ensure_ascii=False,
+        )
+        TranslationCache.objects.create(
+            content_hash=_hash_payload(seg_payload, prefix="batch:transcript_cues"),
+            target_language="es",
+            content_kind="transcript_cues",
+            translated_text=json.dumps(
+                ["Bienvenidos a la depuración de pods.", "Ejecute kubectl logs para inspeccionar fallos."],
+                ensure_ascii=False,
+            ),
+        )
+        self.assertIn("Depuración", translate_markdown_cached(sop_md, "es", kind="sop"))
+
+        # WebVTT Subtitles & Synchronized Audio Dub Script for <video>
+        vtt_resp = l_client.get(f"/sessions/{sess.id}/subtitles.vtt?lang=es")
+        self.assertEqual(vtt_resp.status_code, 200)
+        self.assertIn("text/vtt", vtt_resp["Content-Type"])
+        vtt_body = vtt_resp.content.decode("utf-8")
+        self.assertIn("WEBVTT", vtt_body)
+        self.assertIn("Bienvenidos a la depuración de pods.", vtt_body)
+
+        dub_resp = l_client.get(f"/sessions/{sess.id}/dub-script/?lang=es")
+        self.assertEqual(dub_resp.status_code, 200)
+        dub_data = dub_resp.json()
+        self.assertEqual(dub_data["bcp47"], "es-ES")
+        self.assertEqual(dub_data["cues"][1]["text"], "Ejecute kubectl logs para inspeccionar fallos.")
+
+        # Course player shows translated SOP & WebVTT track & Voice Dub control
+        course = build_and_freeze_course_snapshot(
+            Course.objects.create(workspace=ws, title="Kube Course", domain="Cloud", is_published=True),
+            updated_by=admin,
+            use_ai_study_assets=False,
+        )
+        player_es = l_client.get(f"/courses/{course.id}/?step=sess_{sess.id}_lesson")
+        self.assertEqual(player_es.status_code, 200)
+        self.assertContains(player_es, "Depuración de Pods")
+        self.assertContains(player_es, f"/sessions/{sess.id}/subtitles.vtt?lang=es")
+        self.assertContains(player_es, "Escuchar en Idioma Elegido")
+
+        # Assessment preserves exact numeric answer keys while translating question text
+        raw_qs = [
+            {
+                "id": "q1",
+                "type": "single_choice",
+                "topic": "Pods",
+                "scenario": "",
+                "question": "Which command inspects pod logs?",
+                "options": ["kubectl logs", "ls -la"],
+                "correct_answer": 0,
+                "explanation": "kubectl logs reads stdout.",
+                "source_ref": "SOP 1",
+            }
+        ]
+        TranslationCache.objects.create(
+            content_hash=_hash_payload(json.dumps(raw_qs, ensure_ascii=False), prefix="assessment_q"),
+            target_language="es",
+            content_kind="assessment_q",
+            translated_text=json.dumps(
+                [
+                    {
+                        **raw_qs[0],
+                        "question": "¿Qué comando inspecciona los registros del pod?",
+                        "options": ["kubectl logs", "ls -la"],
+                    }
+                ],
+                ensure_ascii=False,
+            ),
+        )
+        assess = Assessment.objects.create(workspace=ws, title="Kube Exam", pass_percentage=90, questions_json=raw_qs)
+        ex_get = l_client.get(f"/assessments/{assess.id}/")
+        self.assertContains(ex_get, "¿Qué comando inspecciona los registros del pod?")
+        ex_post = l_client.post(f"/assessments/{assess.id}/", {"q_q1": "0"})
+        self.assertEqual(ex_post.status_code, 200)
+        self.assertTrue(AssessmentAttempt.objects.filter(assessment=assess, user=learner, passed=True).exists())
+
+        # 3. Non-Latin Unicode PDF & Certificate Generation (Hindi + Japanese + Tamil + Spanish)
+        uni_pdf = markdown_to_pdf(
+            "तकनीकी मार्गदर्शिका — 日本語ガイド",
+            "# सारांश (Overview)\n\nதமிழ் மற்றும் हिन्दी समर्थन।\n\n```bash\nkubectl get pods\n```",
+            "Kube Ops",
+            "SOP",
+            1,
+        ).read()
+        self.assertTrue(uni_pdf.startswith(b"%PDF"))
+        cert_pdf = generate_certificate_pdf(
+            learner_name="हरिप्रसाद — 山田太郎",
+            course_title="कुबेरनेट्स कोर्स",
+            domain="क्लाउड",
+            certificate_code="LTSS-UNI-999",
+            score_percent=100.0,
+            pass_percentage=90,
+            issued_date_str="2026-12-05",
+            cert_heading="पूर्णता प्रमाणपत्र",
+        ).read()
+        self.assertTrue(cert_pdf.startswith(b"%PDF"))

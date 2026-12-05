@@ -1,0 +1,78 @@
+{% extends "core/base.html" %}
+{% block title %}{{ ui.preferences_title }} — LTSS.ai{% endblock %}
+
+{% block content %}
+<div class="d-grid gap-3 gap-md-4">
+  <section class="glass-panel">
+    <div class="d-flex flex-column flex-md-row align-items-start align-items-md-center justify-content-between gap-3">
+      <div class="d-flex align-items-start gap-3">
+        <span class="apple-icon-tile d-none d-sm-inline-flex mt-1" style="width: 44px; height: 44px; border-radius: 13px; background: rgba(0, 122, 255, 0.14); color: var(--ios-blue);">
+          <i data-lucide="globe" style="width: 22px; height: 22px;"></i>
+        </span>
+        <div>
+          <span class="badge glass-pill px-2.5 py-0.5 mb-1" style="color: var(--accent); font-size: 0.72rem;">
+            {{ request.user.username }} &bull; {{ perms.role_label }}
+          </span>
+          <h1 class="fw-bold mb-1" style="font-size: var(--font-title);">{{ ui.preferences_title }}</h1>
+          <p class="text-muted-adaptive mb-0 small">{{ ui.preferences_sub }}</p>
+        </div>
+      </div>
+
+      <div class="d-flex flex-wrap gap-2">
+        <a href="/courses/" class="btn btn-sm btn-glass-ghost">{{ ui.nav_courses }}</a>
+        {% if perms.can_manage_settings %}
+        <a href="/settings/" class="btn btn-sm btn-glass-primary watch-full-btn">{{ ui.nav_settings }}</a>
+        {% endif %}
+      </div>
+    </div>
+
+    {% if saved %}
+    <div class="alert glass-pill border-success border-opacity-25 text-success py-2 px-3 mt-3 mb-0 small d-flex align-items-center gap-2">
+      <i data-lucide="check-circle-2" style="width: 15px; height: 15px;"></i>
+      <span>{{ ui.language_saved }}</span>
+    </div>
+    {% endif %}
+  </section>
+
+  <section class="glass-panel">
+    <form method="post" action="/preferences/" class="d-grid gap-3">
+      {% csrf_token %}
+      <div>
+        <h5 class="fw-bold mb-1">{{ ui.dub_audio_label }}</h5>
+        <p class="small text-muted-adaptive mb-3">
+          Selecting a language automatically localizes transcripts, Technical SOPs, TUD architecture books, assessments, flashcards, executive audio briefings, completion certificates, PDFs, AND synchronizes video subtitles + AI voice dubbing.
+        </p>
+
+        <div class="adaptive-grid-cards">
+          {% for lang in supported_languages %}
+          <label class="p-3 rounded-4 cursor-pointer d-flex align-items-center justify-content-between gap-2 transition-all"
+                 style="border: 1px solid {% if lang.code == current_lang %}var(--accent){% else %}rgba(148,163,184,0.18){% endif %};
+                        background: {% if lang.code == current_lang %}var(--accent-soft){% else %}var(--glass-bg-subtle){% endif %};">
+            <div class="d-flex align-items-center gap-2.5">
+              <input type="radio" name="preferred_language" value="{{ lang.code }}"
+                     {% if lang.code == current_lang %}checked{% endif %}
+                     class="form-check-input m-0">
+              <div>
+                <div class="fw-bold small">{{ lang.native_name }}</div>
+                <div class="text-muted-adaptive" style="font-size: 0.72rem;">{{ lang.english_name }} ({{ lang.code }})</div>
+              </div>
+            </div>
+            <span class="badge glass-pill px-2 py-0.5 font-monospace" style="font-size: 0.66rem;">{{ lang.bcp47 }}</span>
+          </label>
+          {% endfor %}
+        </div>
+      </div>
+
+      <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 pt-3 border-top border-secondary border-opacity-10">
+        <div class="small text-muted-adaptive">
+          Active Speech Voice Locale: <span class="fw-bold font-monospace" style="color: var(--accent);">{{ active_lang_meta.bcp47 }}</span>
+        </div>
+        <button type="submit" class="btn btn-glass-primary watch-full-btn d-inline-flex align-items-center gap-1.5">
+          <i data-lucide="check" style="width: 15px; height: 15px;"></i>
+          <span>{{ ui.save_language }}</span>
+        </button>
+      </div>
+    </form>
+  </section>
+</div>
+{% endblock %}

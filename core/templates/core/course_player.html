@@ -1,5 +1,5 @@
 {% extends "core/base.html" %}
-{% block title %}{{ course.title }} — Learning Theater — LTSS.ai{% endblock %}
+{% block title %}{{ display_course_title }} — {{ ui.academy_badge }} — LTSS.ai{% endblock %}
 
 {% block extra_head %}
 <style>
@@ -80,17 +80,17 @@
       <div class="min-w-0">
         <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
           <a href="/courses/" class="badge glass-pill text-decoration-none px-2 py-1" style="font-size: 0.72rem;">
-            &larr; Courses
+            &larr; {{ ui.nav_courses }}
           </a>
-          <span class="badge glass-pill px-2.5 py-1" style="color: var(--accent); font-size: 0.72rem;">{{ course.domain }}</span>
+          <span class="badge glass-pill px-2.5 py-1" style="color: var(--accent); font-size: 0.72rem;">{{ display_course_domain }}</span>
           <span class="badge glass-pill px-2 py-1 text-muted-adaptive" style="font-size: 0.72rem;">~{{ course.estimated_minutes }} min</span>
           {% if user_assignment and user_assignment.is_mandatory %}
           <span class="badge {{ assign_status.badge_class }} px-2.5 py-1" style="font-size: 0.72rem;">
-            Mandatory &bull; Due {{ user_assignment.due_at|date:"M d, Y" }}
+            {{ ui.status_mandatory }} &bull; Due {{ user_assignment.due_at|date:"M d, Y" }}
           </span>
           {% endif %}
         </div>
-        <h1 class="fw-bold mb-0" style="font-size: clamp(1.2rem, 1.8vw, 1.55rem); letter-spacing: -0.02em;">{{ course.title }}</h1>
+        <h1 class="fw-bold mb-0" style="font-size: clamp(1.2rem, 1.8vw, 1.55rem); letter-spacing: -0.02em;">{{ display_course_title }}</h1>
       </div>
 
       <div class="d-flex flex-wrap align-items-center gap-2 w-100 w-xl-auto justify-content-xl-end">
@@ -117,7 +117,7 @@
         <a href="/courses/{{ course.id }}/certificate/"
            class="btn btn-sm {% if certificate %}btn-glass-primary{% else %}btn-glass-ghost{% endif %} d-inline-flex align-items-center gap-1.5">
           <i data-lucide="award" style="width: 14px; height: 14px;"></i>
-          <span>{% if certificate %}View Certificate{% else %}Certificate{% endif %}</span>
+          <span>{% if certificate %}{{ ui.view_certificate }}{% else %}{{ ui.certificate }}{% endif %}</span>
         </a>
       </div>
     </div>
@@ -128,42 +128,42 @@
       <a href="/courses/{{ course.id }}/?step={{ studio_links.first_lesson }}"
          class="btn btn-sm {% if active_step.kind == 'lesson' or active_step.kind == 'video' %}btn-glass-primary{% else %}btn-glass-ghost{% endif %} py-1 px-2.5 d-inline-flex align-items-center gap-1.5" style="font-size: 0.78rem;">
         <i data-lucide="play-circle" style="width: 14px; height: 14px;"></i>
-        <span>Video Lessons &amp; SOPs</span>
+        <span>{{ ui.video_lessons }}</span>
       </a>
       {% endif %}
       {% if studio_links.tud %}
       <a href="/courses/{{ course.id }}/?step={{ studio_links.tud }}"
          class="btn btn-sm {% if active_step.kind == 'tud' %}btn-glass-primary{% else %}btn-glass-ghost{% endif %} py-1 px-2.5 d-inline-flex align-items-center gap-1.5" style="font-size: 0.78rem;">
         <i data-lucide="book-open" style="width: 14px; height: 14px;"></i>
-        <span>Architecture Book (TUD)</span>
+        <span>{{ ui.tud_book }}</span>
       </a>
       {% endif %}
       {% if studio_links.audio %}
       <a href="/courses/{{ course.id }}/?step={{ studio_links.audio }}"
          class="btn btn-sm {% if active_step.kind == 'audio_overview' %}btn-glass-primary{% else %}btn-glass-ghost{% endif %} py-1 px-2.5 d-inline-flex align-items-center gap-1.5" style="font-size: 0.78rem;">
         <i data-lucide="headphones" style="width: 14px; height: 14px;"></i>
-        <span>Audio Briefing</span>
+        <span>{{ ui.audio_briefing }}</span>
       </a>
       {% endif %}
       {% if studio_links.flashcards %}
       <a href="/courses/{{ course.id }}/?step={{ studio_links.flashcards }}"
          class="btn btn-sm {% if active_step.kind == 'flashcards' %}btn-glass-primary{% else %}btn-glass-ghost{% endif %} py-1 px-2.5 d-inline-flex align-items-center gap-1.5" style="font-size: 0.78rem;">
         <i data-lucide="layers" style="width: 14px; height: 14px;"></i>
-        <span>Flashcards ({{ flashcards|length }})</span>
+        <span>{{ ui.flashcards }} ({{ flashcards|length }})</span>
       </a>
       {% endif %}
       {% if studio_links.gallery %}
       <a href="/courses/{{ course.id }}/?step={{ studio_links.gallery }}"
          class="btn btn-sm {% if active_step.kind == 'images_gallery' %}btn-glass-primary{% else %}btn-glass-ghost{% endif %} py-1 px-2.5 d-inline-flex align-items-center gap-1.5" style="font-size: 0.78rem;">
         <i data-lucide="images" style="width: 14px; height: 14px;"></i>
-        <span>Technical Images ({{ visual_gallery|length }})</span>
+        <span>{{ ui.visual_gallery }} ({{ visual_gallery|length }})</span>
       </a>
       {% endif %}
       {% if studio_links.exam %}
       <a href="/courses/{{ course.id }}/?step={{ studio_links.exam }}"
          class="btn btn-sm {% if active_step.kind == 'assessment' %}btn-glass-primary{% else %}btn-glass-ghost{% endif %} py-1 px-2.5 d-inline-flex align-items-center gap-1.5 ms-md-auto" style="font-size: 0.78rem;">
         <i data-lucide="award" style="width: 14px; height: 14px;"></i>
-        <span>Certification Exam</span>
+        <span>{{ ui.cert_exam }}</span>
       </a>
       {% endif %}
     </div>
@@ -299,8 +299,39 @@
         <!-- Unified Modern Lesson Theater: Video + Bit Clips + Companion Tabs (SOP / Transcript / Images) -->
         <div x-data="{ lessonTab: '{{ initial_lesson_tab }}' }" class="d-grid gap-3">
           {% if active_step.media_id %}
-          <div class="lms-video-stage">
-            <video id="courseMainVideo" controls preload="metadata" src="/media/db/{{ active_step.media_id }}/"></video>
+          <div class="d-grid gap-2">
+            <div class="lms-video-stage">
+              <video id="courseMainVideo" controls preload="metadata" crossorigin="anonymous" src="/media/db/{{ active_step.media_id }}/">
+                {% if active_step.session_id %}
+                <track kind="subtitles"
+                       src="/sessions/{{ active_step.session_id }}/subtitles.vtt?lang={{ active_lang }}"
+                       srclang="{{ active_lang }}"
+                       label="{{ active_lang_meta.native_name }}"
+                       default>
+                {% endif %}
+              </video>
+            </div>
+            {% if active_step.session_id %}
+            <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 px-3 py-2 rounded-3 glass-pill">
+              <div class="d-flex align-items-center gap-2 small">
+                <i data-lucide="volume-2" style="width: 15px; height: 15px; color: var(--accent);"></i>
+                <span class="text-muted-adaptive">{{ ui.subtitles_hint }}</span>
+                <span class="fw-bold" style="color: var(--accent);">{{ active_lang_meta.native_name }}</span>
+              </div>
+              <div class="d-flex align-items-center gap-2">
+                <button type="button" id="courseVideoDubBtn"
+                        data-idle-label="{{ ui.dub_enable }}"
+                        data-active-label="{{ ui.dub_playing }}"
+                        class="btn btn-sm btn-glass-ghost d-inline-flex align-items-center gap-1.5 py-1 px-2.5">
+                  <i data-lucide="languages" style="width: 14px; height: 14px;"></i>
+                  <span class="dub-btn-label">{{ ui.dub_enable }}</span>
+                </button>
+                <a href="/preferences/" class="btn btn-sm btn-glass-ghost py-1 px-2" style="font-size: 0.74rem;">Change Language</a>
+              </div>
+            </div>
+            <div id="courseVideoLiveCaption" class="d-none px-3 py-2 rounded-3 small fw-medium text-center"
+                 style="background: var(--glass-bg-subtle); border: 1px solid var(--glass-border);"></div>
+            {% endif %}
           </div>
           {% elif active_step.source_url %}
           <div class="glass-pill rounded-4 p-4 text-center">
@@ -338,7 +369,7 @@
                         :class="lessonTab==='sop' || lessonTab==='video' ? 'is-active' : ''"
                         class="ios-segmented-tab">
                   <i data-lucide="clipboard-list" style="width: 14px; height: 14px;"></i>
-                  <span>Technical SOP v{{ active_step.sop_doc_version }}</span>
+                  <span>{{ ui.technical_sop }} v{{ active_step.sop_doc_version }}</span>
                 </button>
                 {% endif %}
                 {% if active_step.transcript_content_snapshot %}
@@ -346,7 +377,7 @@
                         :class="lessonTab==='transcript' || (!{% if active_step.sop_content_snapshot %}true{% else %}false{% endif %} && lessonTab==='video') ? 'is-active' : ''"
                         class="ios-segmented-tab">
                   <i data-lucide="file-text" style="width: 14px; height: 14px;"></i>
-                  <span>Master Transcript</span>
+                  <span>{{ ui.master_transcript }}</span>
                 </button>
                 {% endif %}
                 {% if active_step.frames %}
@@ -354,7 +385,7 @@
                         :class="lessonTab==='frames' ? 'is-active' : ''"
                         class="ios-segmented-tab">
                   <i data-lucide="images" style="width: 14px; height: 14px;"></i>
-                  <span>Keyframes ({{ active_step.frames|length }})</span>
+                  <span>{{ ui.keyframes }} ({{ active_step.frames|length }})</span>
                 </button>
                 {% endif %}
               </div>
@@ -810,6 +841,11 @@
         window.speechSynthesis.cancel();
         const ch = chapters[idx];
         const utter = new SpeechSynthesisUtterance(`${ch.heading}. ${ch.text}`);
+        utter.lang = window.LTSS_LANG_BCP47 || 'en-US';
+        if (window.pickVoiceForBcp47) {
+          const matched = window.pickVoiceForBcp47(utter.lang);
+          if (matched) utter.voice = matched;
+        }
         utter.rate = parseFloat(this.rate || '1') || 1;
         this.playing = true;
         utter.onend = () => {
@@ -824,5 +860,18 @@
       }
     };
   }
+
+  {% if active_step and active_step.session_id %}
+  document.addEventListener('DOMContentLoaded', () => {
+    if (window.initLtssVideoDubPlayer) {
+      window.initLtssVideoDubPlayer(
+        'courseMainVideo',
+        '/sessions/{{ active_step.session_id }}/dub-script/?lang={{ active_lang|escapejs }}',
+        'courseVideoDubBtn',
+        'courseVideoLiveCaption'
+      );
+    }
+  });
+  {% endif %}
 </script>
 {% endblock %}
