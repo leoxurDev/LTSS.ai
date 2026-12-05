@@ -122,50 +122,52 @@
       </div>
     </div>
 
-    <!-- Course Studio Navigation Bar (Direct Access to Every Mode) -->
-    <div class="d-flex flex-wrap align-items-center gap-1.5 mt-3 pt-2.5 border-top border-secondary border-opacity-10">
-      {% if studio_links.first_lesson %}
-      <a href="/courses/{{ course.id }}/?step={{ studio_links.first_lesson }}"
-         class="btn btn-sm {% if active_step.kind == 'lesson' or active_step.kind == 'video' %}btn-glass-primary{% else %}btn-glass-ghost{% endif %} py-1 px-2.5 d-inline-flex align-items-center gap-1.5" style="font-size: 0.78rem;">
-        <i data-lucide="play-circle" style="width: 14px; height: 14px;"></i>
-        <span>{{ ui.video_lessons }}</span>
-      </a>
-      {% endif %}
-      {% if studio_links.tud %}
-      <a href="/courses/{{ course.id }}/?step={{ studio_links.tud }}"
-         class="btn btn-sm {% if active_step.kind == 'tud' %}btn-glass-primary{% else %}btn-glass-ghost{% endif %} py-1 px-2.5 d-inline-flex align-items-center gap-1.5" style="font-size: 0.78rem;">
-        <i data-lucide="book-open" style="width: 14px; height: 14px;"></i>
-        <span>{{ ui.tud_book }}</span>
-      </a>
-      {% endif %}
-      {% if studio_links.audio %}
-      <a href="/courses/{{ course.id }}/?step={{ studio_links.audio }}"
-         class="btn btn-sm {% if active_step.kind == 'audio_overview' %}btn-glass-primary{% else %}btn-glass-ghost{% endif %} py-1 px-2.5 d-inline-flex align-items-center gap-1.5" style="font-size: 0.78rem;">
-        <i data-lucide="headphones" style="width: 14px; height: 14px;"></i>
-        <span>{{ ui.audio_briefing }}</span>
-      </a>
-      {% endif %}
-      {% if studio_links.flashcards %}
-      <a href="/courses/{{ course.id }}/?step={{ studio_links.flashcards }}"
-         class="btn btn-sm {% if active_step.kind == 'flashcards' %}btn-glass-primary{% else %}btn-glass-ghost{% endif %} py-1 px-2.5 d-inline-flex align-items-center gap-1.5" style="font-size: 0.78rem;">
-        <i data-lucide="layers" style="width: 14px; height: 14px;"></i>
-        <span>{{ ui.flashcards }} ({{ flashcards|length }})</span>
-      </a>
-      {% endif %}
-      {% if studio_links.gallery %}
-      <a href="/courses/{{ course.id }}/?step={{ studio_links.gallery }}"
-         class="btn btn-sm {% if active_step.kind == 'images_gallery' %}btn-glass-primary{% else %}btn-glass-ghost{% endif %} py-1 px-2.5 d-inline-flex align-items-center gap-1.5" style="font-size: 0.78rem;">
-        <i data-lucide="images" style="width: 14px; height: 14px;"></i>
-        <span>{{ ui.visual_gallery }} ({{ visual_gallery|length }})</span>
-      </a>
-      {% endif %}
-      {% if studio_links.exam %}
-      <a href="/courses/{{ course.id }}/?step={{ studio_links.exam }}"
-         class="btn btn-sm {% if active_step.kind == 'assessment' %}btn-glass-primary{% else %}btn-glass-ghost{% endif %} py-1 px-2.5 d-inline-flex align-items-center gap-1.5 ms-md-auto" style="font-size: 0.78rem;">
-        <i data-lucide="award" style="width: 14px; height: 14px;"></i>
-        <span>{{ ui.cert_exam }}</span>
-      </a>
-      {% endif %}
+    <!-- Course Studio Navigation Dock (Unified Sliding Frosted Track) -->
+    <div class="mt-3 pt-2.5 border-top border-secondary border-opacity-10">
+      <div class="ios-segmented-track ltss-studio-dock">
+        {% if studio_links.first_lesson %}
+        <a href="/courses/{{ course.id }}/?step={{ studio_links.first_lesson }}"
+           class="ios-segmented-tab {% if active_step.kind == 'lesson' or active_step.kind == 'video' %}is-active{% endif %}">
+          <i data-lucide="play-circle" style="width: 14px; height: 14px;"></i>
+          <span>{{ ui.video_lessons }}</span>
+        </a>
+        {% endif %}
+        {% if studio_links.tud %}
+        <a href="/courses/{{ course.id }}/?step={{ studio_links.tud }}"
+           class="ios-segmented-tab {% if active_step.kind == 'tud' %}is-active{% endif %}">
+          <i data-lucide="book-open" style="width: 14px; height: 14px;"></i>
+          <span>{{ ui.tud_book }}</span>
+        </a>
+        {% endif %}
+        {% if studio_links.audio %}
+        <a href="/courses/{{ course.id }}/?step={{ studio_links.audio }}"
+           class="ios-segmented-tab {% if active_step.kind == 'audio_overview' %}is-active{% endif %}">
+          <i data-lucide="headphones" style="width: 14px; height: 14px;"></i>
+          <span>{{ ui.audio_briefing }}</span>
+        </a>
+        {% endif %}
+        {% if studio_links.flashcards %}
+        <a href="/courses/{{ course.id }}/?step={{ studio_links.flashcards }}"
+           class="ios-segmented-tab {% if active_step.kind == 'flashcards' %}is-active{% endif %}">
+          <i data-lucide="layers" style="width: 14px; height: 14px;"></i>
+          <span>{{ ui.flashcards }} ({{ flashcards|length }})</span>
+        </a>
+        {% endif %}
+        {% if studio_links.gallery %}
+        <a href="/courses/{{ course.id }}/?step={{ studio_links.gallery }}"
+           class="ios-segmented-tab {% if active_step.kind == 'images_gallery' %}is-active{% endif %}">
+          <i data-lucide="images" style="width: 14px; height: 14px;"></i>
+          <span>{{ ui.visual_gallery }} ({{ visual_gallery|length }})</span>
+        </a>
+        {% endif %}
+        {% if studio_links.exam %}
+        <a href="/courses/{{ course.id }}/?step={{ studio_links.exam }}"
+           class="ios-segmented-tab ms-md-auto {% if active_step.kind == 'assessment' %}is-active{% endif %}">
+          <i data-lucide="award" style="width: 14px; height: 14px;"></i>
+          <span>{{ ui.cert_exam }}</span>
+        </a>
+        {% endif %}
+      </div>
     </div>
 
     {% if perms.can_publish_course and pending_updates.has_updates %}

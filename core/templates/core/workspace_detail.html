@@ -267,12 +267,12 @@
 
         <div class="d-flex flex-wrap align-items-center gap-2">
           {% if perms.can_use_copilot %}
-          <button type="button" @click="copilotOpen = !copilotOpen" class="btn btn-sm btn-glass-ghost">
+          <button type="button" @click="copilotOpen = !copilotOpen" :class="copilotOpen ? 'is-active-toggle' : ''" class="btn btn-sm btn-glass-ghost">
             AI Copilot
           </button>
           {% endif %}
           {% if perms.can_edit_docs %}
-          <button type="button" @click="editingTud = !editingTud; rawTudMode = false; if(!editingTud) $nextTick(renderTudPreview)" class="btn btn-sm btn-glass-ghost">
+          <button type="button" @click="editingTud = !editingTud; rawTudMode = false; if(!editingTud) $nextTick(renderTudPreview)" :class="editingTud ? 'is-active-toggle' : ''" class="btn btn-sm btn-glass-ghost">
             <span x-text="editingTud ? 'Done Editing' : 'Edit TUD Inline'"></span>
           </button>
           {% endif %}

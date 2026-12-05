@@ -66,13 +66,13 @@
         </form>
         {% endif %}
         {% if perms.can_use_copilot and transcript_doc or perms.can_use_copilot and sop_doc %}
-        <button type="button" @click="copilotOpen = !copilotOpen" class="btn btn-sm btn-glass-ghost hide-on-watch d-inline-flex align-items-center gap-1.5">
+        <button type="button" @click="copilotOpen = !copilotOpen" :class="copilotOpen ? 'is-active-toggle' : ''" class="btn btn-sm btn-glass-ghost hide-on-watch d-inline-flex align-items-center gap-1.5">
           <i data-lucide="bot" style="width: 14px; height: 14px;"></i>
           <span>AI Copilot</span>
         </button>
         {% endif %}
         {% if primary_media %}
-        <button type="button" @click="cinemaSplit = !cinemaSplit" class="btn btn-sm btn-glass-ghost d-none d-lg-inline-flex align-items-center gap-1.5">
+        <button type="button" @click="cinemaSplit = !cinemaSplit" :class="cinemaSplit ? 'is-active-toggle' : ''" class="btn btn-sm btn-glass-ghost d-none d-lg-inline-flex align-items-center gap-1.5">
           <i data-lucide="columns-2" style="width: 14px; height: 14px;"></i>
           <span x-text="cinemaSplit ? 'Exit Split View' : 'Split View'"></span>
         </button>
@@ -200,7 +200,7 @@
             </form>
             {% endif %}
             {% if perms.can_edit_docs %}
-            <button type="button" @click="editTranscript = !editTranscript; rawTranscriptMode = false; if(!editTranscript) $nextTick(renderSessionDocs)" class="btn btn-sm btn-glass-ghost">
+            <button type="button" @click="editTranscript = !editTranscript; rawTranscriptMode = false; if(!editTranscript) $nextTick(renderSessionDocs)" :class="editTranscript ? 'is-active-toggle' : ''" class="btn btn-sm btn-glass-ghost">
               <span x-text="editTranscript ? 'Done Editing' : 'Edit Inline'"></span>
             </button>
             {% endif %}
@@ -281,7 +281,7 @@
             </form>
             {% endif %}
             {% if perms.can_edit_docs %}
-            <button type="button" @click="editSop = !editSop; rawSopMode = false; if(!editSop) $nextTick(renderSessionDocs)" class="btn btn-sm btn-glass-ghost">
+            <button type="button" @click="editSop = !editSop; rawSopMode = false; if(!editSop) $nextTick(renderSessionDocs)" :class="editSop ? 'is-active-toggle' : ''" class="btn btn-sm btn-glass-ghost">
               <span x-text="editSop ? 'Done Editing' : 'Edit Inline'"></span>
             </button>
             {% endif %}

@@ -8,8 +8,8 @@
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%234f46e5'/%3E%3Cstop offset='1' stop-color='%230ea5e9'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='8' fill='url(%23g)'/%3E%3Cpath d='M16 7L7 12l9 5 9-5-9-5zm-9 9l9 5 9-5m-18 4l9 5 9-5' stroke='white' stroke-width='2' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 
   <!-- Reliable Local Frontend Stack (Zero external dependency failure) -->
-  <link rel="stylesheet" href="{% static 'vendor/bootstrap.min.css' %}?v=20261204d">
-  <link rel="stylesheet" href="{% static 'css/ltss-glass.css' %}?v=20261204d">
+  <link rel="stylesheet" href="{% static 'vendor/bootstrap.min.css' %}?v=20261205b">
+  <link rel="stylesheet" href="{% static 'css/ltss-glass.css' %}?v=20261205b">
 
   <script src="{% static 'vendor/htmx.min.js' %}" defer></script>
   <script src="{% static 'vendor/alpine.min.js' %}" defer></script>
@@ -70,6 +70,14 @@
           </div>
         </form>
 
+        <!-- Silky Tactile Light / Dark Theme Pill Switch -->
+        <button type="button" onclick="toggleGlassTheme()" aria-label="Toggle Light / Dark Theme" title="Switch Light / Dark Glass"
+          class="ltss-theme-switch flex-shrink-0">
+          <span class="ltss-theme-switch-thumb" aria-hidden="true"></span>
+          <span class="ltss-theme-opt is-sun"><i data-lucide="sun" style="width: 12px; height: 12px;"></i></span>
+          <span class="ltss-theme-opt is-moon"><i data-lucide="moon" style="width: 12px; height: 12px;"></i></span>
+        </button>
+
         {% if request.user.is_authenticated %}
         <button class="navbar-toggler border-0 glass-pill p-1 px-2 d-md-none" type="button" data-bs-toggle="collapse" data-bs-target="#ltssTopNav" aria-label="Menu">
           <i data-lucide="menu" style="width: 16px; height: 16px;"></i>
@@ -117,11 +125,6 @@
             <span>{{ ui.nav_admin }}</span>
           </a>
           {% endif %}
-
-          <button type="button" onclick="toggleGlassTheme()" title="Switch Light / Dark Glass"
-            class="btn btn-sm btn-glass-ghost d-inline-flex align-items-center justify-content-center px-2">
-            <i id="themeToggleIcon" data-lucide="moon" style="width: 14px; height: 14px;"></i>
-          </button>
 
           <div class="d-flex align-items-center justify-content-between gap-2 glass-pill px-2.5 py-1">
             <span class="fw-semibold text-truncate" style="max-width: 130px; font-size: 0.78rem;">
@@ -212,10 +215,10 @@
   <!-- Shared Frosted Glass & Self-Healing Mermaid Engine -->
   <script>
     function _syncThemeToggleIcon() {
-      const iconEl = document.getElementById('themeToggleIcon');
-      if (!iconEl) return;
+      const btn = document.querySelector('.ltss-theme-switch');
+      if (!btn) return;
       const isDark = (document.documentElement.getAttribute('data-theme') === 'dark');
-      iconEl.setAttribute('data-lucide', isDark ? 'sun' : 'moon');
+      btn.setAttribute('aria-pressed', isDark ? 'true' : 'false');
     }
 
     function refreshLucideIcons() {
@@ -224,16 +227,83 @@
         window.lucide.createIcons({ attrs: { 'stroke-width': 1.75 } });
       }
     }
-    document.addEventListener('DOMContentLoaded', refreshLucideIcons);
+    document.addEventListener('DOMContentLoaded', () => {
+      refreshLucideIcons();
+      if (window.initLtssSlidingSegments) window.initLtssSlidingSegments();
+    });
+    document.addEventListener('alpine:initialized', () => {
+      if (window.initLtssSlidingSegments) window.initLtssSlidingSegments();
+    });
+    document.addEventListener('ltss:theme-changed', () => {
+      if (window.initLtssSlidingSegments) window.initLtssSlidingSegments();
+    });
 
     function toggleGlassTheme() {
-      const curr = document.documentElement.getAttribute('data-theme') || 'light';
+      const root = document.documentElement;
+      const curr = root.getAttribute('data-theme') || 'light';
       const next = curr === 'dark' ? 'light' : 'dark';
-      document.documentElement.setAttribute('data-theme', next);
+      root.classList.add('ltss-theme-animating');
+      root.setAttribute('data-theme', next);
       localStorage.setItem('ltss_glass_theme', next);
-      refreshLucideIcons();
+      _syncThemeToggleIcon();
       document.dispatchEvent(new CustomEvent('ltss:theme-changed', { detail: next }));
+      setTimeout(() => root.classList.remove('ltss-theme-animating'), 380);
     }
+
+    // Spring-Animated Sliding Thumb Engine for all .ios-segmented-track controls
+    window.initLtssSlidingSegments = function() {
+      document.querySelectorAll('.ios-segmented-track').forEach(track => {
+        if (track.dataset.ltssSegReady === '1') {
+          if (track._ltssSyncThumb) track._ltssSyncThumb(false);
+          return;
+        }
+        track.dataset.ltssSegReady = '1';
+        track.classList.add('has-seg-thumb');
+
+        const thumb = document.createElement('span');
+        thumb.className = 'ltss-seg-thumb';
+        thumb.setAttribute('aria-hidden', 'true');
+        track.insertBefore(thumb, track.firstChild);
+
+        function syncThumb(instant) {
+          const active = track.querySelector('.ios-segmented-tab.is-active') || track.querySelector('.ios-segmented-tab');
+          if (!active || active.offsetWidth === 0) {
+            thumb.style.opacity = '0';
+            return;
+          }
+          if (instant) thumb.style.transition = 'none';
+          thumb.style.width = `${active.offsetWidth}px`;
+          thumb.style.height = `${active.offsetHeight}px`;
+          thumb.style.transform = `translate3d(${active.offsetLeft}px, ${active.offsetTop}px, 0)`;
+          thumb.style.opacity = '1';
+          if (instant) {
+            thumb.getBoundingClientRect();
+            thumb.style.transition = '';
+          }
+        }
+        track._ltssSyncThumb = syncThumb;
+
+        const mo = new MutationObserver(() => {
+          requestAnimationFrame(() => syncThumb(false));
+        });
+        track.querySelectorAll('.ios-segmented-tab').forEach(tab => {
+          mo.observe(tab, { attributes: true, attributeFilter: ['class'] });
+          tab.addEventListener('click', () => {
+            requestAnimationFrame(() => {
+              syncThumb(false);
+              if (tab.scrollIntoView) {
+                tab.scrollIntoView({ behavior: 'smooth', inline: 'nearest', block: 'nearest' });
+              }
+            });
+          });
+        });
+        if (window.ResizeObserver) {
+          new ResizeObserver(() => requestAnimationFrame(() => syncThumb(true))).observe(track);
+        }
+        requestAnimationFrame(() => syncThumb(true));
+        setTimeout(() => syncThumb(true), 80);
+      });
+    };
 
     function _cleanMermaidLabel(text) {
       if (!text) return '""';
@@ -823,8 +893,7 @@
         if (dubEnabled) {
           await ensureScript();
           vid.muted = true;
-          btn.classList.remove('btn-glass-ghost');
-          btn.classList.add('btn-glass-primary');
+          btn.classList.add('is-active-toggle');
           const lbl = btn.querySelector('.dub-btn-label');
           if (lbl) lbl.textContent = btn.dataset.activeLabel || 'Language Dub Active';
           lastCueIdx = -1;
@@ -833,8 +902,7 @@
         } else {
           vid.muted = false;
           if (window.speechSynthesis) window.speechSynthesis.cancel();
-          btn.classList.remove('btn-glass-primary');
-          btn.classList.add('btn-glass-ghost');
+          btn.classList.remove('is-active-toggle');
           const lbl = btn.querySelector('.dub-btn-label');
           if (lbl) lbl.textContent = btn.dataset.idleLabel || 'Hear in Chosen Language';
         }
